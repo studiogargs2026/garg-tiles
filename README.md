@@ -35,3 +35,15 @@ the Stock screen (size, finish, brand, minimum boxes, order) and on each tile, a
 the list with pictures.
 
 No prices or catalog files are kept in this repository.
+
+**Quote from a client's list** (`scan.js`, database part in `supabase/scan.sql`, function
+`supabase/functions/scan-list`): on the Quotes or Selections list, "Make from a client's list" takes photos
+or a PDF (pages are turned into pictures on the phone with pdf.js). The `scan-list` function sends them to
+Claude (Anthropic API, model `claude-opus-5-5`, paid per use) to write out each product line, then
+`scan_candidates()` finds likely tiles, fittings and hand-added products (spelling mistakes allowed, size and
+finish weigh in, "M tech" = Lux for Simero / Italian for Gryphon), and Claude picks the best one or says it
+is unsure. The person checks every line (other choices, "Not in the app", "Leave it out") before the
+quotation is made. A product with no picture in the app takes the picture printed in the list, if any.
+The Anthropic key is pasted once by an admin in Admin ("Reading client lists"), kept in `app_secrets`;
+Admin also shows this month's cost from `scan_log`. Deploy: run `supabase/scan.sql`, deploy `scan-list`
+with JWT checking off (it checks the person itself).

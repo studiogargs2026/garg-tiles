@@ -65,8 +65,10 @@ function rupees(n, decimals = 2) {
 // all others are in the private "tiles" bucket and need a signed link.
 async function signedUrls(paths) {
   const wanted = paths.filter(Boolean);
-  const own = Object.fromEntries(wanted.filter((p) => p.startsWith('pics/')).map((p) => [p, new URL(p, location.href).href]));
-  const rest = wanted.filter((p) => !p.startsWith('pics/'));
+  // a picture cut out of a client's list (scan.js) is kept inside the quotation itself
+  const mine = (p) => p.startsWith('pics/') || p.startsWith('data:');
+  const own = Object.fromEntries(wanted.filter(mine).map((p) => [p, p.startsWith('data:') ? p : new URL(p, location.href).href]));
+  const rest = wanted.filter((p) => !mine(p));
   if (!rest.length) return own;
   const { data } = await db.storage.from('tiles').createSignedUrls(rest, 3600);
   return { ...own, ...Object.fromEntries((data || []).filter((d) => d.signedUrl).map((d) => [d.path, d.signedUrl])) };
