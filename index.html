@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SalesDesk">
-  <link rel="stylesheet" href="style.css?v=50">
+  <link rel="stylesheet" href="style.css?v=51">
 </head>
 <body>
   <header class="bar">
@@ -81,7 +81,7 @@
     <section id="selections-view" hidden>
       <h1 id="sel-title">My selections and quotations</h1>
       <button id="sel-new" type="button" class="primary">+ New selection</button>
-      <button id="sel-scan" type="button" class="ghost">📄 Make from a client's list (photo or PDF)</button>
+      <button id="sel-scan" type="button" class="ghost" hidden>📄 Make from a client's list (photo or PDF)</button>
       <button id="sel-unsaved" type="button" class="ghost" hidden>Continue unfinished selection</button>
       <div id="sel-admin" class="card pad" hidden>
         <div class="filters">
@@ -213,7 +213,7 @@
       </div>
       <p id="sel-msg" class="muted"></p>
       <button id="sel-delete" type="button" class="ghost del-whole">Delete</button>
-      <p class="muted version">SalesDesk by Garg · App version 50</p>
+      <p class="muted version">SalesDesk by Garg · App version 51</p>
     </section>
 
     <section id="photo-view" hidden>
@@ -306,6 +306,7 @@
       <h2>Stock names to check</h2>
       <p id="stock-review-head" class="muted"></p>
       <ul id="stock-review" class="plain-list"></ul>
+      <div id="scan-admin" hidden>
       <h2>Reading client lists</h2>
       <p class="muted">"Make from a client's list" uses Claude, an AI service from the company Anthropic, paid per use (roughly ₹10 to ₹40 per list). Paste the key from your Anthropic account here once.</p>
       <p id="scan-key-state" class="muted"></p>
@@ -315,6 +316,7 @@
       </form>
       <button id="scan-key-off" type="button" class="link danger" hidden>Switch off</button>
       <p id="scan-key-msg" class="muted"></p>
+      </div>
       <h2>Cost price PIN</h2>
       <p class="muted">Sales Executives who are not admins type this PIN to see cost price.</p>
       <form id="pin-form" class="search">
@@ -368,13 +370,13 @@
   </nav>
 
   <script src="vendor/supabase.js"></script>
-  <script src="config.js?v=50"></script>
-  <script src="app.js?v=50"></script>
-  <script src="search.js?v=50"></script>
+  <script src="config.js?v=51"></script>
+  <script src="app.js?v=51"></script>
+  <script src="search.js?v=51"></script>
   <script src="vendor/jspdf.umd.min.js" defer></script>
-  <script src="selection.js?v=50"></script>
-  <script src="photo.js?v=50"></script>
-  <script src="stock.js?v=50"></script>
-  <script src="scan.js?v=50"></script>
+  <script src="selection.js?v=51"></script>
+  <script src="photo.js?v=51"></script>
+  <script src="stock.js?v=51"></script>
+  <script src="scan.js?v=51"></script>
 </body>
 </html>

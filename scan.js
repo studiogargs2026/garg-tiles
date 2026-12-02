@@ -5,6 +5,9 @@
 // product has no picture in the app and the list shows one, the picture is cut out of the list.
 views.push('scan-view');
 
+// Switched off (Kirti 2026-12-02: no paid AI account). The button and the Admin card are hidden in
+// index.html; remove `hidden` from #sel-scan and #scan-admin to bring them back once a key is added.
+
 const SCAN_MAX_PAGES = 20;     // pages read per list
 const SCAN_PART = 4;           // pages per call to the reading service (must match MAX_PAGES there)
 const SCAN_MATCH_PART = 20;    // lines per matching call
