@@ -271,3 +271,34 @@ body[data-showroom="gsn"] {
 .share-add select { flex: 1; min-width: 0; }
 .share-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid #eee; }
 .share-list li span { overflow-wrap: anywhere; }
+
+/* quotation from a client's list (scan.js) */
+#sel-scan { display: block; width: 100%; margin-top: 8px; padding: 12px; }
+.scan-pick .ph-pick { display: block; margin: 0 0 10px; padding: 12px; }
+.scan-pick #scan-go { width: 100%; }
+.scan-thumbs { display: flex; flex-wrap: wrap; gap: 8px; }
+.scan-thumbs figure { margin: 0; width: 76px; text-align: center; }
+.card .scan-thumbs img { width: 76px; height: 96px; aspect-ratio: auto; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
+.scan-thumbs button { font-size: .8rem; }
+.scan-summary .scan-c { color: #b45309; font-weight: 600; }
+.scan-summary .scan-n { color: var(--error); font-weight: 600; }
+.scan-line { border-left: 5px solid var(--price); }
+.scan-line.check { border-left-color: #f59e0b; background: #fffbeb; }
+.scan-line.none { border-left-color: var(--error); background: #fef2f2; }
+.scan-line.skip { opacity: .6; }
+.scan-head { display: flex; gap: 8px; align-items: center; }
+.scan-badge { font-weight: 700; font-size: .85rem; white-space: nowrap; }
+.scan-line.ok .scan-badge { color: var(--price); }
+.scan-line.check .scan-badge { color: #b45309; }
+.scan-line.none .scan-badge { color: var(--error); }
+.scan-area { flex: 1; min-width: 0; padding: 6px 8px; font-size: .9rem; }
+.scan-written { margin: 8px 0 4px; overflow: hidden; }
+.card img.scan-cut { float: right; width: 56px; height: 56px; aspect-ratio: auto; object-fit: contain; margin-left: 8px; border-radius: 6px; background: #fff; border: 1px solid var(--line); }
+.scan-note { margin: 0 0 6px; font-size: .85rem; }
+.scan-opt { display: flex; gap: 10px; align-items: center; padding: 8px; margin: 6px 0 0; border: 1px solid var(--line); border-radius: 10px; background: var(--card); font-weight: 400; }
+.scan-opt.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--glow); }
+.scan-opt input[type=radio] { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--accent); }
+.card .scan-opt .sel-thumb { width: 48px; height: 48px; aspect-ratio: auto; border-radius: 8px; object-fit: cover; background: var(--line); flex: none; display: block; }
+.scan-opt select { margin-top: 6px; width: 100%; }
+.scan-opt .grow { flex: 1; min-width: 0; }
+#scan-make { width: 100%; }

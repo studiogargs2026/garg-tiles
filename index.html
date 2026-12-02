@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SalesDesk">
-  <link rel="stylesheet" href="style.css?v=49">
+  <link rel="stylesheet" href="style.css?v=50">
 </head>
 <body>
   <header class="bar">
@@ -81,6 +81,7 @@
     <section id="selections-view" hidden>
       <h1 id="sel-title">My selections and quotations</h1>
       <button id="sel-new" type="button" class="primary">+ New selection</button>
+      <button id="sel-scan" type="button" class="ghost">📄 Make from a client's list (photo or PDF)</button>
       <button id="sel-unsaved" type="button" class="ghost" hidden>Continue unfinished selection</button>
       <div id="sel-admin" class="card pad" hidden>
         <div class="filters">
@@ -212,7 +213,7 @@
       </div>
       <p id="sel-msg" class="muted"></p>
       <button id="sel-delete" type="button" class="ghost del-whole">Delete</button>
-      <p class="muted version">SalesDesk by Garg · App version 49</p>
+      <p class="muted version">SalesDesk by Garg · App version 50</p>
     </section>
 
     <section id="photo-view" hidden>
@@ -233,6 +234,26 @@
       <div id="ph-results"></div>
       <div id="ph-groups"></div>
       <button id="ph-make" type="button" class="primary more" hidden>Start a client selection with these</button>
+    </section>
+
+    <section id="scan-view" hidden>
+      <h1 id="scan-title">New quotation from a client's list</h1>
+      <p class="muted">Take photos of the client's or designer's list, or choose a PDF. SalesDesk reads it, finds each product in our app and fills the quantities. You check every product before it is made.</p>
+      <div class="card pad scan-pick">
+        <label class="primary ph-pick">📷 Take a photo<input id="scan-cam" type="file" accept="image/*" capture="environment" hidden></label>
+        <label class="ghost ph-pick">Choose photos or a PDF<input id="scan-files" type="file" accept="image/*,application/pdf,.pdf" multiple hidden></label>
+        <p class="muted">A long list? Take one photo per page; each photo is added to the list.</p>
+        <div id="scan-thumbs" class="scan-thumbs"></div>
+        <p id="scan-count" class="muted"></p>
+        <button id="scan-go" type="button" class="primary" disabled>Read the list</button>
+      </div>
+      <p id="scan-msg" class="muted"></p>
+      <div id="scan-review" hidden>
+        <div class="card pad"><label>Client name <input id="scan-client" autocomplete="off" placeholder="e.g. Rocky Singh Ji"></label></div>
+        <p id="scan-summary" class="scan-summary"></p>
+        <div id="scan-lines"></div>
+        <button id="scan-make" type="button" class="primary more">Make the quotation</button>
+      </div>
     </section>
 
     <section id="stock-view" hidden>
@@ -285,6 +306,15 @@
       <h2>Stock names to check</h2>
       <p id="stock-review-head" class="muted"></p>
       <ul id="stock-review" class="plain-list"></ul>
+      <h2>Reading client lists</h2>
+      <p class="muted">"Make from a client's list" uses Claude, an AI service from the company Anthropic, paid per use (roughly ₹10 to ₹40 per list). Paste the key from your Anthropic account here once.</p>
+      <p id="scan-key-state" class="muted"></p>
+      <form id="scan-key-form" class="search">
+        <input id="scan-key" type="password" autocomplete="off" placeholder="Paste the key (starts with sk-ant-)" required>
+        <button type="submit" class="primary">Save</button>
+      </form>
+      <button id="scan-key-off" type="button" class="link danger" hidden>Switch off</button>
+      <p id="scan-key-msg" class="muted"></p>
       <h2>Cost price PIN</h2>
       <p class="muted">Sales Executives who are not admins type this PIN to see cost price.</p>
       <form id="pin-form" class="search">
@@ -338,12 +368,13 @@
   </nav>
 
   <script src="vendor/supabase.js"></script>
-  <script src="config.js?v=49"></script>
-  <script src="app.js?v=49"></script>
-  <script src="search.js?v=49"></script>
+  <script src="config.js?v=50"></script>
+  <script src="app.js?v=50"></script>
+  <script src="search.js?v=50"></script>
   <script src="vendor/jspdf.umd.min.js" defer></script>
-  <script src="selection.js?v=49"></script>
-  <script src="photo.js?v=49"></script>
-  <script src="stock.js?v=49"></script>
+  <script src="selection.js?v=50"></script>
+  <script src="photo.js?v=50"></script>
+  <script src="stock.js?v=50"></script>
+  <script src="scan.js?v=50"></script>
 </body>
 </html>
