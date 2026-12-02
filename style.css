@@ -264,3 +264,10 @@ body[data-showroom="gsn"] {
   touch-action: none; cursor: grab; border-radius: 8px; background: var(--line); }
 .order-row button.mv { flex: none; width: 34px; height: 34px; padding: 0; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--accent); font-size: .9rem; box-shadow: none; }
 #sel-order { margin-top: 8px; }
+
+/* sharing one quotation or selection with one person (2026-12-02) */
+.sel-row .shared { display: block; font-size: .8rem; color: #b4532a; font-weight: 600; }
+.share-add { display: flex; gap: 8px; align-items: center; }
+.share-add select { flex: 1; min-width: 0; }
+.share-list li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid #eee; }
+.share-list li span { overflow-wrap: anywhere; }

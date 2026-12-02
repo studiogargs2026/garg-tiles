@@ -279,19 +279,44 @@ async function openSelections(kind = listKind) {
   $('sel-new').textContent = `+ New ${kind}`;
   $('sel-admin').hidden = !isAdmin;
   // the database only gives each person their own; admins get everyone's
-  const [{ data, error }, people] = await Promise.all([
+  const [{ data, error }, people, shares] = await Promise.all([
     db.from('selections').select('id, client, quote_no, updated_at, showroom, created_by, total, kind:data->>kind, phone:data->>phone').order('updated_at', { ascending: false }).limit(1000),
     isAdmin ? staffNames() : {},
+    loadShares(),
   ]);
   if (error) return ($('sel-list').innerHTML = '<li class="error">Could not load. Check your internet.</li>');
   allSelections = data;
   staff = people;
+  sharedTo = shares;
   if (isAdmin) fillPersonFilter();
   showSelectionList();
 }
 
 let allSelections = [];
 let staff = {};
+let sharedTo = {};      // selection id -> emails it was shared with (admins see all, others only their own)
+let staffEmails = null; // admins: everyone registered in the app, for the "Give access" list
+
+async function loadShares() {
+  const { data } = await db.from('selection_shares').select('selection_id, email');
+  const by = {};
+  for (const r of data || []) (by[r.selection_id] ||= []).push(r.email);
+  return by;
+}
+
+async function registeredPeople() {
+  if (!staffEmails) {
+    const { data, error } = await db.from('allowed_emails').select('email, full_name, role').order('full_name');
+    if (error) return [];
+    staffEmails = data || [];
+  }
+  return staffEmails;
+}
+
+const personName = (email) => {
+  const p = (staffEmails || []).find((x) => x.email === email);
+  return p?.full_name ? `${p.full_name} (${email})` : email;
+};
 
 async function staffNames() {
   const { data } = await db.from('profiles').select('id, full_name, email');
@@ -315,9 +340,16 @@ function showSelectionList() {
   if (isAdmin) summary(mine);
   const tag = (s) => `<span class="room-tag ${roomOf(s)}">${SHOWROOMS[roomOf(s)].code}</span>`;
   $('sel-list').innerHTML = rows.length ? rows.map((s) => `<li class="card sel-row"><button data-sel="${s.id}">
-      <span><b>${esc(s.client)}</b>${isAdmin ? tag(s) : ''}${isAdmin ? `<span class="who">by ${esc(staff[s.created_by] || 'Unknown')}</span>` : ''}</span>
+      <span><b>${esc(s.client)}</b>${isAdmin ? tag(s) : ''}${isAdmin ? `<span class="who">by ${esc(staff[s.created_by] || 'Unknown')}</span>` : ''}${sharedNote(s)}</span>
       <span class="muted">${s.quote_no ? 'Quote ' + esc(s.quote_no) + ' · ' : ''}${s.total && listKind === 'quotation' ? '₹' + money(s.total) + ' · ' : ''}${new Date(s.updated_at).toLocaleDateString('en-IN')}</span>
     </button></li>`).join('') : `<li class="muted">${allSelections.some((s) => kindOf(s) === listKind) ? (words.length ? 'No client matches this search.' : 'Nothing matches these filters.') : `No ${listKind}s yet. Tap "New ${listKind}" to start one.`}</li>`;
+}
+
+// admins see who else was given access; a Sales Executive sees which ones were shared with them
+function sharedNote(s) {
+  const to = sharedTo[s.id] || [];
+  if (isAdmin) return to.length ? `<span class="shared">Shared with ${esc(to.map((e) => personName(e)).join(', '))}</span>` : '';
+  return to.length && s.created_by !== userId ? '<span class="shared">Shared with you</span>' : '';
 }
 
 // admin: how many selections and quotations each person made, and the value quoted
@@ -384,6 +416,7 @@ function renderSelection() {
   $('sel-quote-no').value = sel.quote_no || '';
   // admins work for every showroom, so they can see and change whose letterhead this one gets
   $('sel-room-row').hidden = !isAdmin;
+  renderShares();
   if (isAdmin) $('sel-room').innerHTML = Object.entries(SHOWROOMS)
     .map(([id, r]) => `<option value="${id}"${id === roomOf(sel) ? ' selected' : ''}>${esc(r.name)}</option>`).join('');
   $('sel-labour').value = d.labour || '';
@@ -786,6 +819,50 @@ $('sel-disc-apply').addEventListener('click', () => {
   changed(true);
   flash(d ? `${d}% discount put on all ${items.length} items` : 'Discount taken off all items');
 });
+// admins give one Sales Executive access to this quotation or selection, or take it away
+async function renderShares() {
+  $('share-card').hidden = !isAdmin;
+  if (!isAdmin) return;
+  const forSel = sel;
+  if (!sel.id) {
+    $('share-email').innerHTML = '';
+    $('share-give').disabled = true;
+    $('share-list').innerHTML = `<li class="muted">Type the client's name first. You can give access once it is saved.</li>`;
+    return;
+  }
+  $('share-give').disabled = false;
+  const [people, { data }] = await Promise.all([registeredPeople(), db.from('selection_shares').select('email').eq('selection_id', sel.id)]);
+  if (forSel !== sel) return;
+  const given = (data || []).map((r) => r.email);
+  sharedTo[sel.id] = given;
+  const choices = people.filter((p) => !given.includes(p.email));
+  $('share-email').innerHTML = '<option value="">Choose a person</option>' + choices.map((p) =>
+    `<option value="${esc(p.email)}">${esc(p.full_name || p.email)} · ${esc(p.email)}${p.role === 'admin' ? ' (Admin)' : ''}</option>`).join('');
+  $('share-list').innerHTML = given.length ? given.map((e) => `<li><span>${esc(personName(e))}</span>
+      <button type="button" class="link danger" data-unshare="${esc(e)}">Remove</button></li>`).join('')
+    : '<li class="muted">Nobody else has access yet.</li>';
+}
+
+$('share-give').addEventListener('click', async () => {
+  const email = $('share-email').value;
+  if (!email) return alert('Choose a person first.');
+  if (!sel.id) return;
+  const { error } = await db.from('selection_shares').insert({ selection_id: sel.id, email });
+  if (error && error.code !== '23505') return alert('Could not give access. Check your internet and try again.');
+  flash(`Access given to ${personName(email)}`);
+  renderShares();
+});
+
+$('share-list').addEventListener('click', async (e) => {
+  const email = e.target.dataset?.unshare;
+  if (!email || !sel?.id) return;
+  if (!confirm(`Remove access for ${personName(email)}? They will no longer see this ${WORD[kindOf(sel)]}.`)) return;
+  const { error } = await db.from('selection_shares').delete().eq('selection_id', sel.id).eq('email', email);
+  if (error) return alert('Could not remove access. Check your internet and try again.');
+  flash('Access removed');
+  renderShares();
+});
+
 // one tap for all of a brand's fittings: Kohler's own CLP or HVR discount, or Jaquar on MRP or NRP
 $('fit-prices').addEventListener('click', (e) => {
   const how = e.target.dataset.fit;
