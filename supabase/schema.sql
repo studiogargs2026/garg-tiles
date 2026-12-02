@@ -403,3 +403,35 @@ revoke execute on function public.search_index_fittings() from anon, public;
 grant execute on function public.search_index_version() to authenticated;
 grant execute on function public.search_index_tiles() to authenticated;
 grant execute on function public.search_index_fittings() to authenticated;
+
+-- Sharing one quotation or selection with one person (Kirti 2026-12-02): an admin picks a registered
+-- email (allowed_emails) and that person can then see, open and change it, even when it is not theirs
+-- or not from their showroom. Only admins give or take away access; only the maker or an admin deletes.
+create table if not exists public.selection_shares (
+  selection_id bigint not null references public.selections on delete cascade,
+  email text not null references public.allowed_emails (email) on delete cascade on update cascade,
+  shared_by uuid default auth.uid() references auth.users on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (selection_id, email)
+);
+create index if not exists selection_shares_email on public.selection_shares (email);
+alter table public.selection_shares enable row level security;
+create policy "admins manage shares" on public.selection_shares for all to authenticated
+  using (public.is_admin()) with check (public.is_admin());
+create policy "see shares given to me" on public.selection_shares for select to authenticated
+  using (email = lower(auth.jwt() ->> 'email'));
+grant select, insert, delete on public.selection_shares to authenticated;
+
+create or replace function public.shared_with_me(p_selection bigint) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from selection_shares where selection_id = p_selection
+                 and email = (select lower(email) from auth.users where id = auth.uid()));
+$$;
+revoke execute on function public.shared_with_me(bigint) from public, anon;
+grant execute on function public.shared_with_me(bigint) to authenticated;
+
+alter policy selections_read on public.selections
+  using (public.is_staff() and (created_by = auth.uid() or public.is_admin() or public.shared_with_me(id)));
+alter policy selections_edit on public.selections
+  using (public.is_staff() and (created_by = auth.uid() or public.is_admin() or public.shared_with_me(id)))
+  with check (public.is_staff() and (created_by = auth.uid() or public.is_admin() or public.shared_with_me(id)));
