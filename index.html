@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SalesDesk">
-  <link rel="stylesheet" href="style.css?v=53">
+  <link rel="stylesheet" href="style.css?v=54">
 </head>
 <body>
   <header class="bar">
@@ -81,7 +81,7 @@
     <section id="selections-view" hidden>
       <h1 id="sel-title">My selections and quotations</h1>
       <button id="sel-new" type="button" class="primary">+ New selection</button>
-      <button id="sel-scan" type="button" class="ghost" hidden>📄 Make from a client's list (photo or PDF)</button>
+      <button id="sel-scan" type="button" class="ghost">📄 Make from a client's list (PDF, photo or text)</button>
       <button id="sel-unsaved" type="button" class="ghost" hidden>Continue unfinished selection</button>
       <div id="sel-admin" class="card pad" hidden>
         <div class="filters">
@@ -213,7 +213,7 @@
       </div>
       <p id="sel-msg" class="muted"></p>
       <button id="sel-delete" type="button" class="ghost del-whole">Delete</button>
-      <p class="muted version">SalesDesk by Garg · App version 53</p>
+      <p class="muted version">SalesDesk by Garg · App version 54</p>
     </section>
 
     <section id="photo-view" hidden>
@@ -238,11 +238,12 @@
 
     <section id="scan-view" hidden>
       <h1 id="scan-title">New quotation from a client's list</h1>
-      <p class="muted">Take photos of the client's or designer's list, or choose a PDF. SalesDesk reads it, finds each product in our app and fills the quantities. You check every product before it is made.</p>
+      <p class="muted">Choose the client's or designer's list as a PDF, take a photo of a printed list, or paste the list as text (e.g. from WhatsApp). SalesDesk finds each product in our app and fills the quantities. You check every product before it is made. Free: everything is read on this phone.</p>
       <div class="card pad scan-pick">
         <label class="primary ph-pick">📷 Take a photo<input id="scan-cam" type="file" accept="image/*" capture="environment" hidden></label>
         <label class="ghost ph-pick">Choose photos or a PDF<input id="scan-files" type="file" accept="image/*,application/pdf,.pdf" multiple hidden></label>
-        <p class="muted">A long list? Take one photo per page; each photo is added to the list.</p>
+        <p class="muted">Photos work for printed or typed lists, taken straight from above in good light. Handwriting is often not read well: type or paste it instead.</p>
+        <label>Or paste the list here<textarea id="scan-text" rows="5" placeholder="e.g.&#10;Master Washroom&#10;Simero Armani Grey 600x1200 - 180 sqft&#10;Kohler 28362IN-4-CP - 1 nos"></textarea></label>
         <div id="scan-thumbs" class="scan-thumbs"></div>
         <p id="scan-count" class="muted"></p>
         <button id="scan-go" type="button" class="primary" disabled>Read the list</button>
@@ -306,17 +307,6 @@
       <h2>Stock names to check</h2>
       <p id="stock-review-head" class="muted"></p>
       <ul id="stock-review" class="plain-list"></ul>
-      <div id="scan-admin" hidden>
-      <h2>Reading client lists</h2>
-      <p class="muted">"Make from a client's list" uses Claude, an AI service from the company Anthropic, paid per use (roughly ₹10 to ₹40 per list). Paste the key from your Anthropic account here once.</p>
-      <p id="scan-key-state" class="muted"></p>
-      <form id="scan-key-form" class="search">
-        <input id="scan-key" type="password" autocomplete="off" placeholder="Paste the key (starts with sk-ant-)" required>
-        <button type="submit" class="primary">Save</button>
-      </form>
-      <button id="scan-key-off" type="button" class="link danger" hidden>Switch off</button>
-      <p id="scan-key-msg" class="muted"></p>
-      </div>
       <h2>Cost price PIN</h2>
       <p class="muted">Sales Executives who are not admins type this PIN to see cost price.</p>
       <form id="pin-form" class="search">
@@ -370,13 +360,13 @@
   </nav>
 
   <script src="vendor/supabase.js"></script>
-  <script src="config.js?v=53"></script>
-  <script src="app.js?v=53"></script>
-  <script src="search.js?v=53"></script>
+  <script src="config.js?v=54"></script>
+  <script src="app.js?v=54"></script>
+  <script src="search.js?v=54"></script>
   <script src="vendor/jspdf.umd.min.js" defer></script>
-  <script src="selection.js?v=53"></script>
-  <script src="photo.js?v=53"></script>
-  <script src="stock.js?v=53"></script>
-  <script src="scan.js?v=53"></script>
+  <script src="selection.js?v=54"></script>
+  <script src="photo.js?v=54"></script>
+  <script src="stock.js?v=54"></script>
+  <script src="scan.js?v=54"></script>
 </body>
 </html>

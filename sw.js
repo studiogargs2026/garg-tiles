@@ -15,7 +15,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   // the photo search model and its engine are big: photo.js keeps its own copy, so leave them alone
-  if (url.pathname.includes('/vendor/model/') || url.pathname.includes('/vendor/ort/')) return;
+  if (url.pathname.includes('/vendor/model/') || url.pathname.includes('/vendor/ort/') || url.pathname.includes('/vendor/tesseract/')) return;
   // network first (asking the server each time, never the browser's own copy), so a new version
   // shows up as soon as it is published
   e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((res) => {
