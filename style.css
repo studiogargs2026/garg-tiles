@@ -302,3 +302,4 @@ body[data-showroom="gsn"] {
 .scan-opt select { margin-top: 6px; width: 100%; }
 .scan-opt .grow { flex: 1; min-width: 0; }
 #scan-make { width: 100%; }
+.small-note { font-size: .75rem; margin-top: 2px; }

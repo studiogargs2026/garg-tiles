@@ -395,7 +395,22 @@ $('sel-list').addEventListener('click', async (e) => {
   renderSelection();
   draftNote('');
   show('selection-view');
+  fillFitPictures(sel);
 });
+
+// Fittings added before the app had their picture get it now, from the fittings list.
+async function fillFitPictures(s) {
+  const need = s.data.areas.flatMap((a) => a.items).filter((it) => isFit(it) && it.fid && !it.thumb_path);
+  if (!need.length) return;
+  const { data } = await db.from('fittings').select('id, thumb_path, image_path').in('id', [...new Set(need.map((it) => it.fid))]);
+  const pics = new Map((data || []).filter((f) => f.thumb_path).map((f) => [f.id, f]));
+  let got = 0;
+  for (const it of need) {
+    const f = pics.get(it.fid);
+    if (f) { it.thumb_path = f.thumb_path; it.image_path = f.image_path; got++; }
+  }
+  if (got && sel === s) renderSelection();
+}
 
 // ---------- editing ----------
 
@@ -459,13 +474,27 @@ function itemHtml(it, ii, no) {
   return no ? html.replace('<div class="item-top">', `<div class="item-top"><span class="sr-no" title="Number in the quotation">${no}</span>`) : html;
 }
 
+// The picture box of a tile or fitting line. Tapping it lets anyone put their own photo instead
+// (or where the app has none); that photo is kept inside the quotation and used in its PDF.
+function thumbSlot(it) {
+  const input = '<input type="file" accept="image/*" data-f="photo" hidden>';
+  if (it.photo) return `<label class="sel-thumb own-photo"><img src="${it.photo}" alt="">${input}</label>`;
+  if (it.thumb_path) return `<label class="sel-thumb own-photo"><img data-thumb="${esc(it.thumb_path)}" alt="">${input}</label>`;
+  return `<label class="sel-thumb own-photo"><span>+ Photo</span>${input}</label>`;
+}
+
+function photoNote(it) {
+  if (it.photo) return `<div class="muted small-note">Your photo · <button type="button" class="link" data-act="del-photo">${it.thumb_path ? 'Use the app picture' : 'Remove photo'}</button></div>`;
+  return it.thumb_path ? '' : '<div class="muted small-note">No picture in the app. Tap "+ Photo" to add one</div>';
+}
+
 function itemCard(it, ii) {
   if (isFit(it)) {
     const onNrp = it.base === 'nrp';
     return `<div class="item fit" data-item="${ii}">
       <div class="item-top">
-        <img class="sel-thumb" data-thumb="${esc(it.thumb_path || '')}" alt="">
-        <div class="grow"><b>${esc(it.name)}</b><div class="muted">${esc(it.brand)} · ${esc(it.code)}</div></div>
+        ${thumbSlot(it)}
+        <div class="grow"><b>${esc(it.name)}</b><div class="muted">${esc(it.brand)} · ${esc(it.code)}</div>${photoNote(it)}</div>
         <button type="button" class="link danger" data-act="del-item">Remove</button>
       </div>
       <label>Name in PDF<input data-f="pdfName" value="${esc(it.pdfName)}"></label>
@@ -510,8 +539,8 @@ function itemCard(it, ii) {
   }
   return `<div class="item" data-item="${ii}">
     <div class="item-top">
-      <img class="sel-thumb" data-thumb="${esc(it.thumb_path || '')}" alt="">
-      <div class="grow"><b>${esc(it.name)}</b><div class="muted">${esc(it.brand)}</div></div>
+      ${thumbSlot(it)}
+      <div class="grow"><b>${esc(it.name)}</b><div class="muted">${esc(it.brand)}</div>${photoNote(it)}</div>
       <button type="button" class="link danger" data-act="del-item">Remove</button>
     </div>
     <div class="qty-row">
@@ -645,6 +674,7 @@ $('sel-areas').addEventListener('click', (e) => {
   } else if (act === 'del-item') a.items.splice(Number(itemEl.dataset.item), 1);
   else if (act === 'add-other') { target = ai; a.items.push({ kind: 'other', desc: '', role: 'Other', size: '', qty: '', unit: 'Pcs', rate: '', photo: null, disc: sel.data.discAll || '' }); }
   else if (act === 'add-tile') { target = ai; return startPicking(ai); }
+  else if (act === 'del-photo') { a.items[Number(itemEl.dataset.item)].photo = null; changed(true); }
   else if (act === 'fit-clp' || act === 'fit-hvr') {
     const it = a.items[Number(itemEl.dataset.item)];
     it.base = 'mrp';
@@ -1593,7 +1623,7 @@ function itemName(it) {
 }
 
 function itemPicture(it) {
-  return it.kind === 'tile' || isFit(it) ? it.image_path || it.thumb_path : it.photo;
+  return it.kind === 'tile' || isFit(it) ? it.photo || it.image_path || it.thumb_path : it.photo;
 }
 
 // ---------- selection PDF ----------
@@ -1922,7 +1952,7 @@ async function quotationPdf() {
             const det = detail ? doc.splitTextToSize(detail, descW).slice(0, 2) : [];
             const sizeLine = tile ? sizeText(o) : (it.size || '').trim();
             const size = col.size && sizeLine ? doc.splitTextToSize(sizeLine, col.size.w - 10).slice(0, 3) : [];
-            const picPath = tile || fit ? it.thumb_path || it.image_path : it.photo;
+            const picPath = tile || fit ? it.photo || it.thumb_path || it.image_path : it.photo;
             const textH = name.length * 11 + det.length * 9.5;
             const h = Math.max(pics && picPath ? (tight ? 36 : 46) : (tight ? 24 : 28), textH + (tight ? 10 : 14), size.length * 9.5 + (tight ? 10 : 14));
             if (room(h)) tableHead();
