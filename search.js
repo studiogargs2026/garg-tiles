@@ -79,6 +79,11 @@ function quickTiles(q, brand) {
     .slice(0, 8).map((x) => x.t);
 }
 
+// Kohler codes are often written with a "K-" in front (K-32407IN-0); the app keeps them without it
+function fitQuery(text) {
+  return text.replace(/^\s*k\s*-?\s*(?=\d)/i, '');
+}
+
 // Same order as the server's suggest_fittings: exact code, code starting with the text, with a
 // picture, shorter names. A code with an unknown finish (882IN-CP) shows the other finishes.
 function quickFits(q, brand) {
@@ -105,7 +110,7 @@ function findQuick(text, opts = {}) {
   if (!q) return { tiles: [], fits: [] };
   return {
     tiles: opts.tiles === false ? [] : quickTiles(q, opts.brand),
-    fits: opts.fits === false ? [] : quickFits(q, opts.fitBrand),
+    fits: opts.fits === false ? [] : quickFits(fitQuery(q), opts.fitBrand),
   };
 }
 

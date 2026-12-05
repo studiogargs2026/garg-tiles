@@ -303,3 +303,9 @@ body[data-showroom="gsn"] {
 .scan-opt .grow { flex: 1; min-width: 0; }
 #scan-make { width: 100%; }
 .small-note { font-size: .75rem; margin-top: 2px; }
+
+/* a product typed in by hand: goes under Tiles or Bathroom fittings */
+.other-kind { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 4px; }
+.kind-btn { flex: 1; min-width: 120px; padding: 10px; font: inherit; color: var(--ink); background: var(--card);
+  border: 1px solid var(--line, #e5d9cc); border-radius: 10px; }
+.kind-btn.on { border-color: var(--accent); background: var(--soft); color: var(--accent); font-weight: 600; }

@@ -290,7 +290,7 @@ async function runFitSearch(more, turn) {
   if (!more) { shownQuery = $('q').value.trim(); lastResults = []; $('results').innerHTML = ''; }
   $('status').textContent = 'Searching…';
   $('more').hidden = true;
-  const { data, error } = await db.rpc('browse_fittings', { q: shownQuery, p_brand: fitBrand(), p_offset: lastResults.length, p_limit: PAGE });
+  const { data, error } = await db.rpc('browse_fittings', { q: fitQuery(shownQuery), p_brand: fitBrand(), p_offset: lastResults.length, p_limit: PAGE });
   if (turn !== searchTurn) return;
   if (error) return ($('status').textContent = 'Could not search. Check your internet and try again.');
   lastResults = lastResults.concat(data);
@@ -321,7 +321,7 @@ async function runSearch(more = false) {
   // typed words with no brand or size chosen also find bathroom fittings, shown after the tiles
   const [{ data, error }, { data: fits }] = await Promise.all([
     db.rpc('browse_tiles', { q: shownQuery, ...f, p_offset: lastResults.length, p_limit: PAGE }),
-    !more && shownQuery && !f.p_brand && !f.p_size ? db.rpc('browse_fittings', { q: shownQuery, p_offset: 0, p_limit: PAGE }) : { data: [] },
+    !more && shownQuery && !f.p_brand && !f.p_size ? db.rpc('browse_fittings', { q: fitQuery(shownQuery), p_offset: 0, p_limit: PAGE }) : { data: [] },
   ]);
   if (turn !== searchTurn) return;
   if (error) return ($('status').textContent = 'Could not search. Check your internet and try again.');
@@ -374,7 +374,7 @@ async function serverSuggest(q, turn) {
   const f = filters(), fb = fitBrand();
   const [{ data: tiles }, { data: fits }] = await Promise.all([
     fb ? { data: [] } : db.rpc('suggest_tiles', { q, ...f }),
-    f.p_brand || f.p_size ? { data: [] } : db.rpc('suggest_fittings', { q }),
+    f.p_brand || f.p_size ? { data: [] } : db.rpc('suggest_fittings', { q: fitQuery(q) }),
   ]);
   if (turn !== suggestTurn) return;
   showSuggest([...(tiles || []), ...(fits || []).filter((t) => !fb || t.brand === fb).map((t) => ({ ...t, fit: true }))], turn);

@@ -9,10 +9,10 @@ const ROLE_TAG = { Wall: 'WALL', Floor: 'FLOOR', Highlighter: 'HL', Slab: 'SLAB'
 const AREA_NAMES = ['Master Washroom', 'Powder Washroom', 'Common Washroom', 'Other Washroom', 'Kitchen Wall & Slab',
   'Living Room', 'Bedroom', 'Guest Room', 'Balcony', 'Staircase', 'All Floor'];
 // a product not in the app can also be a bathroom fitting; it then goes with the other fittings
-const OTHER_ROLES = [...ROLES, 'Fitting'];
-const ROLE_LABEL = { Fitting: 'Bathroom fitting' };
+// brands offered when a bathroom fitting is typed in by hand (any other name can be typed too)
+const FIT_BRAND_LIST = ['Kohler', 'Jaquar', 'Toto', 'Hindware', 'Grohe', 'Cera', 'Parryware', 'Oyster', 'Astral'];
 // names that mean a bathroom fitting, so a hand-typed shower joins the Kohler/Jaquar items
-const FIT_WORDS = /shower|faucet|\btap\b|mixer|basin|\bwc\b|closet|commode|spout|diverter|valve|cistern|flush|urinal|\bsink\b|bath ?tub|geyser|water heater|towel|soap|bidet|\bjet\b|drain|bottle trap|angle cock|pillar cock|sink cock|bib cock|concealed|in.?wall tank|seat cover|hand ?shower|rain ?shower|overhead/i;
+const FIT_WORDS = /kohler|jaquar|\btoto\b|hindware|grohe|\bcera\b|parryware|\bseat\b|toilet|\bpan\b|shower|faucet|\btap\b|mixer|basin|\bwc\b|closet|commode|spout|diverter|valve|cistern|flush|urinal|\bsink\b|bath ?tub|geyser|water heater|towel|soap|bidet|\bjet\b|drain|bottle trap|angle cock|pillar cock|sink cock|bib cock|concealed|in.?wall tank|seat cover|hand ?shower|rain ?shower|overhead/i;
 const UNITS = ['Bag', 'Pcs', 'Box', 'Sqft', 'Set', 'Rft'];
 
 let sel = null;              // the selection or quotation being edited
@@ -521,9 +521,15 @@ function itemCard(it, ii) {
         <div class="grow"><b>Product not in the app</b><div class="muted">${it.photo ? 'Tap the picture to change it' : 'Tap "+ Photo" to add a picture'}</div></div>
         <button type="button" class="link danger" data-act="del-item">Remove</button>
       </div>
-      <label>Name<input data-f="desc" value="${esc(it.desc)}" placeholder="e.g. Dimond Star (50kg) or Wash basin"></label>
+      <div class="other-kind"><span class="muted">Put it under</span>
+        <button type="button" class="kind-btn${it.role === 'Fitting' ? '' : ' on'}" data-act="other-kind" data-kind="tile">Tiles / other</button>
+        <button type="button" class="kind-btn${it.role === 'Fitting' ? ' on' : ''}" data-act="other-kind" data-kind="fit">Bathroom fittings</button></div>
+      <label>Name<input data-f="desc" value="${esc(it.desc)}" placeholder="${it.role === 'Fitting' ? 'e.g. Apt Square seat 32407IN-0' : 'e.g. Dimond Star (50kg) or Wash basin'}"></label>
       <div class="qty-row">
-        <label>Used as<select data-f="role">${OTHER_ROLES.map((r) => `<option value="${r}"${r === (it.role || 'Other') ? ' selected' : ''}>${ROLE_LABEL[r] || r}</option>`).join('')}</select></label>
+        ${it.role === 'Fitting'
+          ? `<label>Brand<input data-f="brand" list="fit-brand-list" value="${esc(it.brand || '')}" placeholder="e.g. Kohler"></label>
+             <datalist id="fit-brand-list">${FIT_BRAND_LIST.map((b) => `<option value="${b}">`).join('')}</datalist>`
+          : `<label>Used as<select data-f="role">${ROLES.map((r) => `<option value="${r}"${r === (it.role || 'Other') ? ' selected' : ''}>${r}</option>`).join('')}</select></label>`}
         <label class="wide">Size (optional)<input data-f="size" value="${esc(it.size || '')}" placeholder="e.g. 600x600 mm"></label>
       </div>
       <div class="qty-row">
@@ -562,7 +568,7 @@ function itemCard(it, ii) {
 
 // the box fields of a product not in the app: shown when it is sold by Sqft or Pcs
 function otherBoxHtml(it) {
-  if (it.unit !== 'Sqft' && it.unit !== 'Pcs') return '';
+  if ((it.unit !== 'Sqft' && it.unit !== 'Pcs') || it.role === 'Fitting') return '';   // fittings are counted in pieces, no boxes
   const sqft = it.unit === 'Sqft';
   const auto = otherBoxSqft(it);
   const per = otherPerBox(it);
@@ -608,7 +614,7 @@ $('sel-areas').addEventListener('input', (e) => {
   const v = e.target.value;
   if (f === 'area-name') a.name = v;
   else if (it && f === 'pdfName') it.pdfName = v;
-  else if (it && (f === 'desc' || f === 'size')) it[f] = v;
+  else if (it && (f === 'desc' || f === 'size' || f === 'brand')) it[f] = v;
   else if (it && (f === 'rate' || f === 'qty' || f === 'disc')) { it[f] = v; if (f === 'rate' && it.base === 'nrp') it.disc = nrpDisc(it); }
   else if (it && f === 'nrpDisc') setDisc(it, v);
   else if (it && f === 'net') setNet(it, v);
@@ -674,6 +680,13 @@ $('sel-areas').addEventListener('click', (e) => {
   } else if (act === 'del-item') a.items.splice(Number(itemEl.dataset.item), 1);
   else if (act === 'add-other') { target = ai; a.items.push({ kind: 'other', desc: '', role: 'Other', size: '', qty: '', unit: 'Pcs', rate: '', photo: null, disc: sel.data.discAll || '' }); }
   else if (act === 'add-tile') { target = ai; return startPicking(ai); }
+  else if (act === 'other-kind') {
+    // a product typed in by hand goes in the Tiles table or the Bathroom fittings table
+    const it = a.items[Number(itemEl.dataset.item)];
+    it.role = e.target.dataset.kind === 'fit' ? 'Fitting' : 'Other';
+    it.roleSet = true;
+    changed(true);
+  }
   else if (act === 'del-photo') { a.items[Number(itemEl.dataset.item)].photo = null; changed(true); }
   else if (act === 'fit-clp' || act === 'fit-hvr') {
     const it = a.items[Number(itemEl.dataset.item)];
@@ -701,7 +714,7 @@ function renderOrder() {
   orderItems = [];
   let n = 0;
   const label = (it) => (it.kind === 'other' ? it.desc || 'Product not in the app' : it.pdfName || it.name || '');
-  const sub = (it) => (it.kind === 'other' ? it.size || '' : [it.brand, isFit(it) && it.code].filter(Boolean).join(' · '));
+  const sub = (it) => (it.kind === 'other' ? [it.role === 'Fitting' && it.brand, it.size].filter(Boolean).join(' · ') : [it.brand, isFit(it) && it.code].filter(Boolean).join(' · '));
   $('order-list').innerHTML = groups.map((sec, si) => `<div class="order-group" data-sec="${si}">
       ${groups.length > 1 || sec.title === 'BATHROOM FITTINGS' ? `<div class="order-sec">${sec.title}</div>` : ''}
       ${sec.areas.map((g) => `<div class="order-area" data-ai="${g.ai}">${esc(sel.data.areas[g.ai].name || `Area ${g.ai + 1}`)}</div>
@@ -1077,7 +1090,7 @@ function showQuick(saved, data, turn) {
 async function serverQuick(q, turn) {
   const [{ data: tiles }, { data: fits }] = await Promise.all([
     db.rpc('suggest_tiles', { q, p_brand: null, p_size: null }),
-    db.rpc('suggest_fittings', { q }),
+    db.rpc('suggest_fittings', { q: fitQuery(q) }),
   ]);
   if (turn !== qaTurn) return;
   showQuick(findSaved(q), [...(tiles || []), ...(fits || []).map((f) => ({ ...f, fit: true }))], turn);
@@ -1569,7 +1582,7 @@ function sizeText(o) {
 }
 
 function tileDetails(it) {
-  if (it.kind === 'other') return it.size || '';
+  if (it.kind === 'other') return [it.role === 'Fitting' && it.brand, it.size].filter(Boolean).join('  ·  ');
   if (isFit(it)) return [it.brand, sel.data.q?.cols?.code !== false && it.code].filter(Boolean).join('  ·  ');
   const o = offerOf(it);
   return [sizeText(o), finishTag(o.finish) && o.finish].filter(Boolean).join('  ·  ');
@@ -1947,6 +1960,7 @@ async function quotationPdf() {
             pen(doc, 'Poppins', 'bold', 9, C.ink);
             const name = doc.splitTextToSize(tile || fit ? it.pdfName || it.name : it.desc || '', descW).slice(0, 2);
             const detail = fit ? [it.brand, show.code !== false && it.code].filter(Boolean).join('  ·  ')
+              : it.kind === 'other' && it.role === 'Fitting' ? (it.brand || '').trim()
               : [tile && show.finish && finishTag(o.finish) && o.finish, show.role && !(it.kind === 'other' && (it.role === 'Other' || it.role === 'Fitting')) && it.role].filter(Boolean).join('  ·  ');
             pen(doc, 'Poppins', 'normal', 7.5, C.grey);
             const det = detail ? doc.splitTextToSize(detail, descW).slice(0, 2) : [];
