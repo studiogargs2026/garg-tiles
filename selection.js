@@ -1786,291 +1786,314 @@ async function quotationPdf() {
   try {
     const biz = await loadBusiness();
     const d = sel.data, q = d.q, show = q.cols, part = q.parts;
-    const doc = await startPdf({});
-    const PW = 595, PH = 842, M = 32, R = PW - M, W = R - M, BOTTOM = PH - 48;
-    // GST: 'in' = rates already include it, 'split' = show rates before GST and GST on its own line,
-    // 'add' = add GST on top of the rates
-    const gstMode = d.gst || 'in', gstRate = Number(d.gstRate) || 18;
-    const shownRate = (r) => (gstMode === 'split' ? r / (1 + gstRate / 100) : r);
-    const fmtDate = (t) => new Date(t).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+    // each picture is fetched once, even when the quotation is laid out twice
+    const picCache = new Map();
+    const picOf = (path) => { if (!picCache.has(path)) picCache.set(path, pictureData(path, { maxSide: 240 })); return picCache.get(path); };
+    // tight = smaller rows and gaps; used when the normal layout spills onto one more page than needed
+    const draw = async (tight) => {
+      const doc = await startPdf({});
+      const PW = 595, PH = 842, M = 32, R = PW - M, W = R - M, BOTTOM = PH - 48;
+      // GST: 'in' = rates already include it, 'split' = show rates before GST and GST on its own line,
+      // 'add' = add GST on top of the rates
+      const gstMode = d.gst || 'in', gstRate = Number(d.gstRate) || 18;
+      const shownRate = (r) => (gstMode === 'split' ? r / (1 + gstRate / 100) : r);
+      const fmtDate = (t) => new Date(t).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 
-    // Tiles (and products not in the app) come first, then bathroom fittings in their own table,
-    // each with the columns ticked for this quotation; the description takes the room the others leave
-    const sections = [
-      { title: 'TILES', pick: (a) => a.items.filter((it) => !inFitTable(it)),
-        list: [['serial', 22, '#'], ['pic', 50, 'TILE'], ['desc', 0, 'DESCRIPTION'], ['size', 74, 'SIZE'], ['boxes', 42, 'BOXES'],
-          ['qty', 64, 'QUANTITY'], ['rate', 64, gstMode === 'split' ? 'RATE (EX. GST)' : 'RATE'], ['disc', 40, 'DISC.'], ['offer', 64, 'OFFER PRICE'],
-          ['amount', 74, 'AMOUNT']] },
-      { title: 'BATHROOM FITTINGS', pick: (a) => a.items.filter(inFitTable),
-        list: [['serial', 22, '#'], ['pic', 50, 'PRODUCT'], ['desc', 0, 'DESCRIPTION'], ['qty', 50, 'QTY'],
-          ['mrp', 62, gstMode === 'split' ? 'MRP (EX. GST)' : 'MRP'], ['nrp', 62, gstMode === 'split' ? 'NRP (EX. GST)' : 'NRP'],
-          ['disc', 44, 'DISC.'], ['offer', 64, 'OFFER PRICE'], ['amount', 74, 'AMOUNT']] },
-    ].filter((sec) => rows.some((a) => sec.pick(a).length));
-    let cols, col, pics, descW;
-    const useCols = (sec) => {
-      cols = sec.list.filter(([k]) => k === 'desc' || (show[k] ?? COL_DEFAULT[k] ?? true))
-        .filter(([k]) => k !== 'nrp' || rows.some((a) => sec.pick(a).some((it) => it.nrp)))
-        .filter(([k]) => k !== 'disc' || rows.some((a) => sec.pick(a).some((it) => discOf(it)))).map(([k, w, head]) => ({ k, w, head }));
-      // with many columns ticked the others give up some width so the description keeps room
-      const fixed = cols.filter((c) => !['desc', 'serial', 'pic'].includes(c.k)), extra = cols.reduce((sum, c) => sum + c.w, 0) - (W - 110);
-      if (extra > 0) { const k = 1 - extra / fixed.reduce((sum, c) => sum + c.w, 0); for (const c of fixed) c.w = Math.floor(c.w * k); }
-      cols.find((c) => c.k === 'desc').w = W - cols.reduce((sum, c) => sum + c.w, 0);
-      let cx = M;
-      for (const c of cols) { c.x = cx; cx += c.w; c.right = cx; }
-      col = Object.fromEntries(cols.map((c) => [c.k, c]));
-      pics = !!col.pic;
-      descW = col.desc.w - 12;
-    };
-    let y = 0;
+      // Tiles (and products not in the app) come first, then bathroom fittings in their own table,
+      // each with the columns ticked for this quotation; the description takes the room the others leave
+      const sections = [
+        { title: 'TILES', pick: (a) => a.items.filter((it) => !inFitTable(it)),
+          list: [['serial', 22, '#'], ['pic', 50, 'TILE'], ['desc', 0, 'DESCRIPTION'], ['size', 74, 'SIZE'], ['boxes', 42, 'BOXES'],
+            ['qty', 64, 'QUANTITY'], ['rate', 64, gstMode === 'split' ? 'RATE (EX. GST)' : 'RATE'], ['disc', 40, 'DISC.'], ['offer', 64, 'OFFER PRICE'],
+            ['amount', 74, 'AMOUNT']] },
+        { title: 'BATHROOM FITTINGS', pick: (a) => a.items.filter(inFitTable),
+          list: [['serial', 22, '#'], ['pic', 50, 'PRODUCT'], ['desc', 0, 'DESCRIPTION'], ['qty', 50, 'QTY'],
+            ['mrp', 62, gstMode === 'split' ? 'MRP (EX. GST)' : 'MRP'], ['nrp', 62, gstMode === 'split' ? 'NRP (EX. GST)' : 'NRP'],
+            ['disc', 44, 'DISC.'], ['offer', 64, 'OFFER PRICE'], ['amount', 74, 'AMOUNT']] },
+      ].filter((sec) => rows.some((a) => sec.pick(a).length));
+      let cols, col, pics, descW;
+      const useCols = (sec) => {
+        cols = sec.list.filter(([k]) => k === 'desc' || (show[k] ?? COL_DEFAULT[k] ?? true))
+          .filter(([k]) => k !== 'nrp' || rows.some((a) => sec.pick(a).some((it) => it.nrp)))
+          .filter(([k]) => k !== 'disc' || rows.some((a) => sec.pick(a).some((it) => discOf(it)))).map(([k, w, head]) => ({ k, w, head }));
+        // with many columns ticked the others give up some width so the description keeps room
+        const fixed = cols.filter((c) => !['desc', 'serial', 'pic'].includes(c.k)), extra = cols.reduce((sum, c) => sum + c.w, 0) - (W - 110);
+        if (extra > 0) { const k = 1 - extra / fixed.reduce((sum, c) => sum + c.w, 0); for (const c of fixed) c.w = Math.floor(c.w * k); }
+        cols.find((c) => c.k === 'desc').w = W - cols.reduce((sum, c) => sum + c.w, 0);
+        let cx = M;
+        for (const c of cols) { c.x = cx; cx += c.w; c.right = cx; }
+        col = Object.fromEntries(cols.map((c) => [c.k, c]));
+        pics = !!col.pic;
+        descW = col.desc.w - 12;
+      };
+      let y = 0;
 
-    // letterhead
-    band(doc, 0, 0, PW, 122);
-    doc.addImage(logoData, 'JPEG', M - 8, 10, 102 * LOGO_RATIO, 102);
-    const name = shownName(biz);
-    if (name) { pen(doc, 'Playfair', 'bold', 17, C.cream); doc.text(name, M + 102 * LOGO_RATIO, 50, { charSpace: 1 }); }
-    pen(doc, 'Playfair', 'bold', 26, bandTitle());
-    doc.text((q.title || '').trim() || 'QUOTATION', R, 46, { align: 'right', charSpace: 1, maxWidth: W - 110 * LOGO_RATIO });
-    pen(doc, 'Poppins', 'normal', 8, C.cream);
-    [...(biz.address || []), biz.phone && `Phone: ${biz.phone}`, biz.email, biz.gstin && `GSTIN: ${biz.gstin}`]
-      .filter(Boolean).forEach((t, i) => doc.text(t, R, 64 + i * 11, { align: 'right' }));
+      // letterhead
+      const head = [...(biz.address || []), biz.phone && `Phone: ${biz.phone}`, biz.email, biz.gstin && `GSTIN: ${biz.gstin}`].filter(Boolean);
+      const logoH = tight ? 84 : 102, lineH = tight ? 10 : 11, top = tight ? 56 : 64;
+      const bandH = Math.max(logoH + 20, top + head.length * lineH);
+      band(doc, 0, 0, PW, bandH);
+      doc.addImage(logoData, 'JPEG', M - 8, 10, logoH * LOGO_RATIO, logoH);
+      const name = shownName(biz);
+      if (name) { pen(doc, 'Playfair', 'bold', 17, C.cream); doc.text(name, M + logoH * LOGO_RATIO, logoH / 2, { charSpace: 1 }); }
+      pen(doc, 'Playfair', 'bold', 26, bandTitle());
+      doc.text((q.title || '').trim() || 'QUOTATION', R, top - 18, { align: 'right', charSpace: 1, maxWidth: W - (logoH + 8) * LOGO_RATIO });
+      pen(doc, 'Poppins', 'normal', 8, C.cream);
+      head.forEach((t, i) => doc.text(t, R, top + i * lineH, { align: 'right' }));
 
-    // client and quote details
-    y = 146;
-    pen(doc, 'Poppins', 'bold', 7.5, C.accentDark);
-    doc.text('QUOTATION FOR', M, y, { charSpace: 1 });
-    pen(doc, 'Poppins', 'bold', 13, C.ink);
-    doc.text(sel.client, M, y + 18, { maxWidth: 300 });
-    pen(doc, 'Poppins', 'normal', 8.8, C.grey);
-    let cy = y + 32;
-    if (d.address) { const a = doc.splitTextToSize(d.address, 300).slice(0, 3); doc.text(a, M, cy); cy += a.length * 11; }
-    if (d.phone) { doc.text(`Phone: ${d.phone}`, M, cy); cy += 11; }
-    const bx = R - 196;
-    const facts = [['Quote No.', sel.quote_no], ...(part.dates ? [['Date', fmtDate(Date.now())],
-      ...(Number(q.validDays) > 0 ? [['Valid until', fmtDate(Date.now() + Number(q.validDays) * 864e5)]] : [])] : [])];
-    doc.setFillColor(...C.cream); doc.roundedRect(bx, y - 14, 196, facts.length * 16 + 16, 6, 6, 'F');
-    facts.forEach(([k, v], i) => {
-      pen(doc, 'Poppins', 'normal', 8.5, C.grey); doc.text(k, bx + 12, y + 3 + i * 16);
-      pen(doc, 'Poppins', 'bold', 8.5, C.ink); doc.text(v, R - 12, y + 3 + i * 16, { align: 'right' });
-    });
-    y = Math.max(cy, y + facts.length * 16 + 8) + 16;
+      // client and quote details
+      y = bandH + (tight ? 20 : 24);
+      pen(doc, 'Poppins', 'bold', 7.5, C.accentDark);
+      doc.text('QUOTATION FOR', M, y, { charSpace: 1 });
+      pen(doc, 'Poppins', 'bold', 13, C.ink);
+      doc.text(sel.client, M, y + 18, { maxWidth: 300 });
+      pen(doc, 'Poppins', 'normal', 8.8, C.grey);
+      let cy = y + 32;
+      if (d.address) { const a = doc.splitTextToSize(d.address, 300).slice(0, 3); doc.text(a, M, cy); cy += a.length * 11; }
+      if (d.phone) { doc.text(`Phone: ${d.phone}`, M, cy); cy += 11; }
+      const bx = R - 196;
+      const facts = [['Quote No.', sel.quote_no], ...(part.dates ? [['Date', fmtDate(Date.now())],
+        ...(Number(q.validDays) > 0 ? [['Valid until', fmtDate(Date.now() + Number(q.validDays) * 864e5)]] : [])] : [])];
+      doc.setFillColor(...C.cream); doc.roundedRect(bx, y - 14, 196, facts.length * 16 + 16, 6, 6, 'F');
+      facts.forEach(([k, v], i) => {
+        pen(doc, 'Poppins', 'normal', 8.5, C.grey); doc.text(k, bx + 12, y + 3 + i * 16);
+        pen(doc, 'Poppins', 'bold', 8.5, C.ink); doc.text(v, R - 12, y + 3 + i * 16, { align: 'right' });
+      });
+      y = Math.max(cy, y + facts.length * 16 + 8) + 16;
 
-    const tableHead = () => {
-      band(doc, M, y, W, 22);
-      pen(doc, 'Poppins', 'bold', 7.5, C.cream);
-      for (const c of cols) {
-        const h = c.k === 'pic' && !pics ? '' : c.head;
-        if (['boxes', 'qty', 'rate', 'mrp', 'nrp', 'offer', 'amount'].includes(c.k)) doc.text(h, c.right - 6, y + 14.5, { align: 'right' });
-        else doc.text(h, c.x + 6, y + 14.5);
-      }
-      y += 22;
-    };
-    const room = (h) => {
-      if (y + h <= BOTTOM) return false;
-      doc.addPage();
-      y = 40;
-      return true;
-    };
-
-    let serial = 0, subtotal = 0, withGst = 0, n = 0;
-    const count = rows.reduce((sum, a) => sum + a.items.length, 0);
-    const areaSums = rows.map((a) => [a.name || 'Selection', 0]);
-    for (const sec of sections) {
-      useCols(sec);
-      if (sections.length > 1) {
-        if (!room(30 + 22 + 24 + 34) && sec !== sections[0]) y += 14;
-        pen(doc, 'Poppins', 'bold', 9, C.accentDark);
-        doc.text(sec.title, M, y + 14, { charSpace: 1.5 });
-        y += 22;
-      }
-      tableHead();
-      for (const [ai, area] of rows.entries()) {
-        const items = sec.pick(area);
-        if (!items.length) continue;
-        const before = subtotal;
-        if (room(24 + 34)) tableHead();
-        doc.setFillColor(...C.sand); doc.rect(M, y, W, 24, 'F');
-        pen(doc, 'Playfair', 'bold', 11, C.main);
-        doc.text(area.name || 'Selection', M + 8, y + 16);
-        y += 24;
-        for (const it of items) {
-          busy(true, `Making the quotation… ${++n} of ${count}`);
-          const tile = it.kind === 'tile', fit = isFit(it);
-          const o = tile ? offerOf(it) : {};
-          const rate = Number(it.rate) || 0;
-          const qty = tile ? Number(it.sqft) || 0 : Number(it.qty) || 0;
-          // with the discount or offer price column the rate is before discount; without them, the rate
-          // already has it taken off. The offer price is the rate after discount.
-          const d = discOf(it);
-          const net = Math.round(shownRate(rate) * (1 - d / 100) * 100) / 100;
-          const shown = col.disc || col.offer ? Math.round(shownRate(rate) * 100) / 100 : net;
-          const amt = Math.round(qty * net);
-          subtotal += amt;
-          withGst += amountOf(it);
-          pen(doc, 'Poppins', 'bold', 9, C.ink);
-          const name = doc.splitTextToSize(tile || fit ? it.pdfName || it.name : it.desc || '', descW).slice(0, 2);
-          const detail = fit ? [it.brand, show.code !== false && it.code].filter(Boolean).join('  ·  ')
-            : [tile && show.finish && finishTag(o.finish) && o.finish, show.role && !(it.kind === 'other' && (it.role === 'Other' || it.role === 'Fitting')) && it.role].filter(Boolean).join('  ·  ');
-          pen(doc, 'Poppins', 'normal', 7.5, C.grey);
-          const det = detail ? doc.splitTextToSize(detail, descW).slice(0, 2) : [];
-          const sizeLine = tile ? sizeText(o) : (it.size || '').trim();
-          const size = col.size && sizeLine ? doc.splitTextToSize(sizeLine, col.size.w - 10).slice(0, 3) : [];
-          const picPath = tile || fit ? it.thumb_path || it.image_path : it.photo;
-          const textH = name.length * 11 + det.length * 9.5;
-          const h = Math.max(pics && picPath ? 52 : 28, textH + 16, size.length * 9.5 + 16);
-          if (room(h)) tableHead();
-          const mid = y + h / 2;
-          if (col.serial) { pen(doc, 'Poppins', 'normal', 8.5, C.grey); doc.text(String(++serial), col.serial.x + 6, mid + 3); }
-          if (pics && picPath) {
-            // every picture is shown whole, fitted into the square
-            const pic = await pictureData(picPath, { maxSide: 240 });
-            if (pic) {
-              const k = 42 / Math.max(pic.w, pic.h), pw = pic.w * k, ph = pic.h * k;
-              doc.addImage(pic.src, 'JPEG', col.pic.x + 4 + (42 - pw) / 2, y + (h - ph) / 2, pw, ph);
-            }
-          }
-          let ty = mid - textH / 2 + 8;
-          pen(doc, 'Poppins', 'bold', 9, C.ink);
-          doc.text(name, col.desc.x + 6, ty);
-          ty += name.length * 11;
-          pen(doc, 'Poppins', 'normal', 7.5, C.grey);
-          if (det.length) doc.text(det, col.desc.x + 6, ty - 1);
-          if (size.length) { pen(doc, 'Poppins', 'normal', 7.8, C.ink); doc.text(size, col.size.x + 6, mid - (size.length * 9.5) / 2 + 7); }
-          pen(doc, 'Poppins', 'normal', 8.8, C.ink);
-          if (col.boxes && shownBoxes(it)) doc.text(String(shownBoxes(it)), col.boxes.right - 6, mid + 3, { align: 'right' });
-          if (col.qty && qty) doc.text(tile ? `${money(qty)} sq ft` : `${qty} ${it.unit || ''}`.trim(), col.qty.right - 6, mid + 3, { align: 'right' });
-          // a fitting always shows its MRP; with the NRP column its discount is the one given on NRP
-          if (col.mrp && rate) doc.text(rs(shownRate(rate), 0), col.mrp.right - 6, mid + 3, { align: 'right' });
-          if (col.nrp && it.nrp) doc.text(rs(shownRate(it.nrp), 0), col.nrp.right - 6, mid + 3, { align: 'right' });
-          if (col.rate && rate) {
-            doc.text(rs(shown, shown % 1 ? 2 : 0), col.rate.right - 6, mid + (tile ? 0 : 3), { align: 'right' });
-            if (tile) { pen(doc, 'Poppins', 'normal', 6.8, C.grey); doc.text('per sq ft', col.rate.right - 6, mid + 9, { align: 'right' }); }
-          }
-          pen(doc, 'Poppins', 'normal', 8.8, C.ink);
-          const dShown = col.nrp && it.base === 'nrp' ? Number(it.nrpDisc) || 0 : d;
-          if (col.disc && dShown) doc.text(pct(dShown), col.disc.right - 6, mid + 3, { align: 'right' });
-          if (col.offer && rate) {
-            doc.text(rs(net, net % 1 ? 2 : 0), col.offer.right - 6, mid + (tile ? 0 : 3), { align: 'right' });
-            if (tile) { pen(doc, 'Poppins', 'normal', 6.8, C.grey); doc.text('per sq ft', col.offer.right - 6, mid + 9, { align: 'right' }); }
-          }
-          pen(doc, 'Poppins', 'bold', 8.8, C.ink);
-          if (col.amount && amt) doc.text(rs(amt), R - 6, mid + 3, { align: 'right' });
-          doc.setDrawColor(...C.line); doc.setLineWidth(0.6); doc.line(M, y + h, R, y + h);
-          y += h;
+      const tableHead = () => {
+        band(doc, M, y, W, 22);
+        pen(doc, 'Poppins', 'bold', 7.5, C.cream);
+        for (const c of cols) {
+          const h = c.k === 'pic' && !pics ? '' : c.head;
+          if (['boxes', 'qty', 'rate', 'mrp', 'nrp', 'offer', 'amount'].includes(c.k)) doc.text(h, c.right - 6, y + 14.5, { align: 'right' });
+          else doc.text(h, c.x + 6, y + 14.5);
         }
-        areaSums[ai][1] += subtotal - before;
+        y += 22;
+      };
+      const room = (h) => {
+        if (y + h <= BOTTOM) return false;
+        doc.addPage();
+        y = 40;
+        return true;
+      };
+
+      let serial = 0, subtotal = 0, withGst = 0, n = 0;
+      const count = rows.reduce((sum, a) => sum + a.items.length, 0);
+      const areaSums = rows.map((a) => [a.name || 'Selection', 0]);
+      for (const sec of sections) {
+        useCols(sec);
+        if (sections.length > 1) {
+          if (!room(30 + 22 + 24 + 34) && sec !== sections[0]) y += 14;
+          pen(doc, 'Poppins', 'bold', 9, C.accentDark);
+          doc.text(sec.title, M, y + 14, { charSpace: 1.5 });
+          y += 22;
+        }
+        tableHead();
+        for (const [ai, area] of rows.entries()) {
+          const items = sec.pick(area);
+          if (!items.length) continue;
+          const before = subtotal;
+          const ah = tight ? 20 : 24;
+          if (room(ah + 34)) tableHead();
+          doc.setFillColor(...C.sand); doc.rect(M, y, W, ah, 'F');
+          pen(doc, 'Playfair', 'bold', 11, C.main);
+          doc.text(area.name || 'Selection', M + 8, y + ah / 2 + 4);
+          y += ah;
+          for (const it of items) {
+            busy(true, `Making the quotation… ${++n} of ${count}`);
+            const tile = it.kind === 'tile', fit = isFit(it);
+            const o = tile ? offerOf(it) : {};
+            const rate = Number(it.rate) || 0;
+            const qty = tile ? Number(it.sqft) || 0 : Number(it.qty) || 0;
+            // with the discount or offer price column the rate is before discount; without them, the rate
+            // already has it taken off. The offer price is the rate after discount.
+            const d = discOf(it);
+            const net = Math.round(shownRate(rate) * (1 - d / 100) * 100) / 100;
+            const shown = col.disc || col.offer ? Math.round(shownRate(rate) * 100) / 100 : net;
+            const amt = Math.round(qty * net);
+            subtotal += amt;
+            withGst += amountOf(it);
+            pen(doc, 'Poppins', 'bold', 9, C.ink);
+            const name = doc.splitTextToSize(tile || fit ? it.pdfName || it.name : it.desc || '', descW).slice(0, 2);
+            const detail = fit ? [it.brand, show.code !== false && it.code].filter(Boolean).join('  ·  ')
+              : [tile && show.finish && finishTag(o.finish) && o.finish, show.role && !(it.kind === 'other' && (it.role === 'Other' || it.role === 'Fitting')) && it.role].filter(Boolean).join('  ·  ');
+            pen(doc, 'Poppins', 'normal', 7.5, C.grey);
+            const det = detail ? doc.splitTextToSize(detail, descW).slice(0, 2) : [];
+            const sizeLine = tile ? sizeText(o) : (it.size || '').trim();
+            const size = col.size && sizeLine ? doc.splitTextToSize(sizeLine, col.size.w - 10).slice(0, 3) : [];
+            const picPath = tile || fit ? it.thumb_path || it.image_path : it.photo;
+            const textH = name.length * 11 + det.length * 9.5;
+            const h = Math.max(pics && picPath ? (tight ? 36 : 46) : (tight ? 24 : 28), textH + (tight ? 10 : 14), size.length * 9.5 + (tight ? 10 : 14));
+            if (room(h)) tableHead();
+            const mid = y + h / 2;
+            if (col.serial) { pen(doc, 'Poppins', 'normal', 8.5, C.grey); doc.text(String(++serial), col.serial.x + 6, mid + 3); }
+            if (pics && picPath) {
+              // every picture is shown whole, fitted into the square
+              const pic = await picOf(picPath);
+              if (pic) {
+                const side = tight ? 32 : 40, k = side / Math.max(pic.w, pic.h), pw = pic.w * k, ph = pic.h * k;
+                doc.addImage(pic.src, 'JPEG', col.pic.x + 4 + (side - pw) / 2, y + (h - ph) / 2, pw, ph);
+              }
+            }
+            let ty = mid - textH / 2 + 8;
+            pen(doc, 'Poppins', 'bold', 9, C.ink);
+            doc.text(name, col.desc.x + 6, ty);
+            ty += name.length * 11;
+            pen(doc, 'Poppins', 'normal', 7.5, C.grey);
+            if (det.length) doc.text(det, col.desc.x + 6, ty - 1);
+            if (size.length) { pen(doc, 'Poppins', 'normal', 7.8, C.ink); doc.text(size, col.size.x + 6, mid - (size.length * 9.5) / 2 + 7); }
+            pen(doc, 'Poppins', 'normal', 8.8, C.ink);
+            if (col.boxes && shownBoxes(it)) doc.text(String(shownBoxes(it)), col.boxes.right - 6, mid + 3, { align: 'right' });
+            if (col.qty && qty) doc.text(tile ? `${money(qty)} sq ft` : `${qty} ${it.unit || ''}`.trim(), col.qty.right - 6, mid + 3, { align: 'right' });
+            // a fitting always shows its MRP; with the NRP column its discount is the one given on NRP
+            if (col.mrp && rate) doc.text(rs(shownRate(rate), 0), col.mrp.right - 6, mid + 3, { align: 'right' });
+            if (col.nrp && it.nrp) doc.text(rs(shownRate(it.nrp), 0), col.nrp.right - 6, mid + 3, { align: 'right' });
+            if (col.rate && rate) {
+              doc.text(rs(shown, shown % 1 ? 2 : 0), col.rate.right - 6, mid + (tile ? 0 : 3), { align: 'right' });
+              if (tile) { pen(doc, 'Poppins', 'normal', 6.8, C.grey); doc.text('per sq ft', col.rate.right - 6, mid + 9, { align: 'right' }); }
+            }
+            pen(doc, 'Poppins', 'normal', 8.8, C.ink);
+            const dShown = col.nrp && it.base === 'nrp' ? Number(it.nrpDisc) || 0 : d;
+            if (col.disc && dShown) doc.text(pct(dShown), col.disc.right - 6, mid + 3, { align: 'right' });
+            if (col.offer && rate) {
+              doc.text(rs(net, net % 1 ? 2 : 0), col.offer.right - 6, mid + (tile ? 0 : 3), { align: 'right' });
+              if (tile) { pen(doc, 'Poppins', 'normal', 6.8, C.grey); doc.text('per sq ft', col.offer.right - 6, mid + 9, { align: 'right' }); }
+            }
+            pen(doc, 'Poppins', 'bold', 8.8, C.ink);
+            if (col.amount && amt) doc.text(rs(amt), R - 6, mid + 3, { align: 'right' });
+            doc.setDrawColor(...C.line); doc.setLineWidth(0.6); doc.line(M, y + h, R, y + h);
+            y += h;
+          }
+          areaSums[ai][1] += subtotal - before;
+        }
       }
-    }
 
-    // the ticked lines, e.g. "Cartage charges will be extra"
-    for (const l of q.lines.filter((x) => x.on && x.text.trim())) {
-      pen(doc, 'Poppins', 'normal', 8.5, C.accentDark);
-      const t = doc.splitTextToSize(l.text.trim(), W - 40);
-      room(t.length * 11 + 8);
-      doc.text(t, PW / 2, y + 15, { align: 'center', charSpace: 0.3 });
-      y += t.length * 11 + 8;
-    }
-    y += 4;
-
-    // each area's total, when the quotation has more than one area
-    if (part.areas && areaSums.length > 1) {
-      const sw = 300, sx = R - sw;
-      room(areaSums.length * 20 + 50);
-      y += 10;
-      doc.setFillColor(...C.sand); doc.rect(sx, y, sw, 22, 'F');
-      pen(doc, 'Poppins', 'bold', 7.5, C.accentDark);
-      doc.text('AREA-WISE SUMMARY', sx + 10, y + 14.5, { charSpace: 1 });
-      doc.text('AMOUNT', R - 10, y + 14.5, { align: 'right', charSpace: 1 });
-      y += 22;
-      areaSums.forEach(([name, sum]) => {
-        pen(doc, 'Poppins', 'normal', 9, C.ink); doc.text(name, sx + 10, y + 13.5, { maxWidth: sw - 110 });
-        doc.text(rs(sum), R - 10, y + 13.5, { align: 'right' });
-        doc.setDrawColor(...C.line); doc.line(sx, y + 20, R, y + 20);
-        y += 20;
-      });
-      y += 6;
-    }
-
-    // totals
-    const labour = Number(d.labour) || 0;
-    const gst = gstMode === 'split' ? withGst - subtotal : gstMode === 'add' ? Math.round(subtotal * gstRate / 100) : 0;
-    const grand = subtotal + gst + labour;
-    const words = (top, width) => {
-      pen(doc, 'Poppins', 'bold', 7.5, C.accentDark);
-      doc.text('AMOUNT IN WORDS', M, top + 13, { charSpace: 1 });
-      pen(doc, 'Poppins', 'normal', 9, C.ink);
-      doc.text(doc.splitTextToSize(inWords(grand), width), M, top + 28);
-    };
-    if (part.totals) {
-      const lines = [['Subtotal', subtotal], ...(gstMode !== 'in' ? [[`GST @ ${gstRate}%`, gst]] : []), ...(labour ? [['Labour charges', labour]] : [])];
-      room(lines.length * 20 + 50);
-      y += 12;
-      const tx = R - 220;
-      const top = y;
-      lines.forEach(([k, v]) => {
-        pen(doc, 'Poppins', 'normal', 9, C.grey); doc.text(k, tx + 10, y + 13);
-        pen(doc, 'Poppins', 'normal', 9, C.ink); doc.text(rs(v), R - 10, y + 13, { align: 'right' });
-        doc.setDrawColor(...C.line); doc.line(tx, y + 20, R, y + 20);
-        y += 20;
-      });
+      // the ticked lines, e.g. "Cartage charges will be extra"
+      for (const l of q.lines.filter((x) => x.on && x.text.trim())) {
+        pen(doc, 'Poppins', 'normal', 8.5, C.accentDark);
+        const t = doc.splitTextToSize(l.text.trim(), W - 40);
+        room(t.length * 11 + 8);
+        doc.text(t, PW / 2, y + 15, { align: 'center', charSpace: 0.3 });
+        y += t.length * 11 + 8;
+      }
       y += 4;
-      band(doc, tx, y, 220, 30, 4);
-      pen(doc, 'Poppins', 'bold', 10.5, bandTitle()); doc.text('Grand Total', tx + 10, y + 19.5);
-      doc.text(rs(grand), R - 10, y + 19.5, { align: 'right' });
-      if (part.words) words(top, tx - M - 24);
-      y += 50;
-    } else if (part.words) {
-      room(50);
-      words(y + 6, W);
-      y += 54;
-    } else y += 12;
 
-    // notes, terms and bank details
-    const box = (x, w, title, body) => {
-      pen(doc, 'Poppins', 'normal', 8.5, C.ink);
-      const text = body.flatMap((t) => doc.splitTextToSize(t, w - 24));
-      const h = text.length * 11.5 + 36;
-      return { h, draw: (top) => {
-        doc.setFillColor(...C.cream); doc.roundedRect(x, top, w, h, 6, 6, 'F');
-        pen(doc, 'Poppins', 'bold', 7.5, C.accentDark); doc.text(title, x + 12, top + 18, { charSpace: 1 });
-        pen(doc, 'Poppins', 'normal', 8.5, C.ink); doc.text(text, x + 12, top + 33);
-      } };
+      // each area's total, when the quotation has more than one area
+      if (part.areas && areaSums.length > 1) {
+        const sw = 300, sx = R - sw;
+        room(areaSums.length * 20 + 50);
+        y += 10;
+        doc.setFillColor(...C.sand); doc.rect(sx, y, sw, 22, 'F');
+        pen(doc, 'Poppins', 'bold', 7.5, C.accentDark);
+        doc.text('AREA-WISE SUMMARY', sx + 10, y + 14.5, { charSpace: 1 });
+        doc.text('AMOUNT', R - 10, y + 14.5, { align: 'right', charSpace: 1 });
+        y += 22;
+        const sh = tight ? 16 : 20;
+        areaSums.forEach(([name, sum]) => {
+          pen(doc, 'Poppins', 'normal', 9, C.ink); doc.text(name, sx + 10, y + sh - 6.5, { maxWidth: sw - 110 });
+          doc.text(rs(sum), R - 10, y + sh - 6.5, { align: 'right' });
+          doc.setDrawColor(...C.line); doc.line(sx, y + sh, R, y + sh);
+          y += sh;
+        });
+        y += 6;
+      }
+
+      // totals
+      const labour = Number(d.labour) || 0;
+      const gst = gstMode === 'split' ? withGst - subtotal : gstMode === 'add' ? Math.round(subtotal * gstRate / 100) : 0;
+      const grand = subtotal + gst + labour;
+      const words = (top, width) => {
+        pen(doc, 'Poppins', 'bold', 7.5, C.accentDark);
+        doc.text('AMOUNT IN WORDS', M, top + 13, { charSpace: 1 });
+        pen(doc, 'Poppins', 'normal', 9, C.ink);
+        doc.text(doc.splitTextToSize(inWords(grand), width), M, top + 28);
+      };
+      if (part.totals) {
+        const lines = [['Subtotal', subtotal], ...(gstMode !== 'in' ? [[`GST @ ${gstRate}%`, gst]] : []), ...(labour ? [['Labour charges', labour]] : [])];
+        room(lines.length * 20 + 50);
+        y += 12;
+        const tx = R - 220;
+        const top = y;
+        lines.forEach(([k, v]) => {
+          pen(doc, 'Poppins', 'normal', 9, C.grey); doc.text(k, tx + 10, y + 13);
+          pen(doc, 'Poppins', 'normal', 9, C.ink); doc.text(rs(v), R - 10, y + 13, { align: 'right' });
+          doc.setDrawColor(...C.line); doc.line(tx, y + 20, R, y + 20);
+          y += 20;
+        });
+        y += 4;
+        band(doc, tx, y, 220, 30, 4);
+        pen(doc, 'Poppins', 'bold', 10.5, bandTitle()); doc.text('Grand Total', tx + 10, y + 19.5);
+        doc.text(rs(grand), R - 10, y + 19.5, { align: 'right' });
+        if (part.words) words(top, tx - M - 24);
+        y += tight ? 40 : 46;
+      } else if (part.words) {
+        room(50);
+        words(y + 6, W);
+        y += 54;
+      } else y += 12;
+
+      // notes, terms and bank details
+      const box = (x, w, title, body) => {
+        pen(doc, 'Poppins', 'normal', 8.5, C.ink);
+        const text = body.flatMap((t) => doc.splitTextToSize(t, w - 24));
+        const lh = tight ? 10 : 11.5, h = text.length * lh + (tight ? 30 : 36);
+        return { h, draw: (top) => {
+          doc.setFillColor(...C.cream); doc.roundedRect(x, top, w, h, 6, 6, 'F');
+          pen(doc, 'Poppins', 'bold', 7.5, C.accentDark); doc.text(title, x + 12, top + (tight ? 15 : 18), { charSpace: 1 });
+          pen(doc, 'Poppins', 'normal', 8.5, C.ink); doc.text(text, x + 12, top + (tight ? 28 : 33));
+        } };
+      };
+      const notes = (d.notes || '').trim();
+      if (notes) {
+        const b = box(M, W, 'NOTES', notes.split('\n'));
+        room(b.h);
+        b.draw(y);
+        y += b.h + 12;
+      }
+      const bk = biz.bank || {};
+      const termList = part.terms ? q.terms.map((t) => t.trim()).filter(Boolean) : [];
+      const bankList = part.bank ? [bk.title, bk.name && `Bank: ${bk.name}`, bk.account && `A/c No: ${bk.account}`,
+        bk.branch && `Branch: ${bk.branch}`, bk.ifsc && `IFSC: ${bk.ifsc}`, bk.upi && `UPI: ${bk.upi}`].filter(Boolean) : [];
+      const both = termList.length && bankList.length;
+      const blocks = [
+        termList.length && box(M, both ? 300 : W, 'TERMS & CONDITIONS', termList.map((t, i) => `${i + 1}. ${t}`)),
+        bankList.length && box(both ? M + 312 : M, both ? W - 312 : W, 'BANK DETAILS', bankList),
+      ].filter(Boolean);
+      if (blocks.length) {
+        const h = Math.max(...blocks.map((b) => b.h));
+        room(h + 10);
+        blocks.forEach((b) => b.draw(y));
+        y += h + (tight ? 20 : 24);
+      }
+      if (part.thanks) {
+        room(22);
+        pen(doc, 'Playfair', 'bold', 13, C.main);
+        doc.text('Thank you for your business!', PW / 2, y, { align: 'center' });
+        pen(doc, 'Poppins', 'normal', 8, C.grey);
+        const ask = [biz.phone && `call ${biz.phone}`, biz.email && `write to ${biz.email}`].filter(Boolean).join(' or ');
+        if (ask) doc.text(`For any questions about this quotation, ${ask}.`, PW / 2, y + 15, { align: 'center' });
+        y += tight ? 24 : 28;
+      }
+      // strip of the brands Garg's Studio sells; KP Enterprises gets its own when Kirti sends it
+      if (part.brands && SHOWROOMS[roomOf(sel)].brands) {
+        // the strip may sit lower than the table (just above the page-number line) and shrink a little,
+        // so it does not take a page of its own when it is the only thing left
+        const fullH = W * 59 / 560, floor = PH - 36, left = floor - y;
+        let sh = fullH;
+        if (left < fullH) {
+          if (left >= fullH * (tight ? 0.6 : 0.7)) sh = left;
+          else { doc.addPage(); y = 40; }
+        }
+        const sw = sh * 560 / 59;
+        doc.addImage(await staticData('icons/brand-strip.jpg'), 'JPEG', M + (W - sw) / 2, Math.max(y, floor - sh), sw, sh);
+      }
+      return doc;
     };
-    const notes = (d.notes || '').trim();
-    if (notes) {
-      const b = box(M, W, 'NOTES', notes.split('\n'));
-      room(b.h);
-      b.draw(y);
-      y += b.h + 12;
-    }
-    const bk = biz.bank || {};
-    const termList = part.terms ? q.terms.map((t) => t.trim()).filter(Boolean) : [];
-    const bankList = part.bank ? [bk.title, bk.name && `Bank: ${bk.name}`, bk.account && `A/c No: ${bk.account}`,
-      bk.branch && `Branch: ${bk.branch}`, bk.ifsc && `IFSC: ${bk.ifsc}`, bk.upi && `UPI: ${bk.upi}`].filter(Boolean) : [];
-    const both = termList.length && bankList.length;
-    const blocks = [
-      termList.length && box(M, both ? 300 : W, 'TERMS & CONDITIONS', termList.map((t, i) => `${i + 1}. ${t}`)),
-      bankList.length && box(both ? M + 312 : M, both ? W - 312 : W, 'BANK DETAILS', bankList),
-    ].filter(Boolean);
-    if (blocks.length) {
-      const h = Math.max(...blocks.map((b) => b.h));
-      room(h + (part.thanks ? 60 : 10));
-      blocks.forEach((b) => b.draw(y));
-      y += h + 26;
-    }
-    if (part.thanks) {
-      room(40);
-      pen(doc, 'Playfair', 'bold', 13, C.main);
-      doc.text('Thank you for your business!', PW / 2, y, { align: 'center' });
-      pen(doc, 'Poppins', 'normal', 8, C.grey);
-      const ask = [biz.phone && `call ${biz.phone}`, biz.email && `write to ${biz.email}`].filter(Boolean).join(' or ');
-      if (ask) doc.text(`For any questions about this quotation, ${ask}.`, PW / 2, y + 15, { align: 'center' });
-      y += 30;
-    }
-    // strip of the brands Garg's Studio sells; KP Enterprises gets its own when Kirti sends it
-    if (part.brands && SHOWROOMS[roomOf(sel)].brands) {
-      const stripH = W * 59 / 560;
-      room(stripH);
-      doc.addImage(await staticData('icons/brand-strip.jpg'), 'JPEG', M, Math.max(y, BOTTOM - stripH), W, stripH);
+    let doc = await draw(false);
+    if (doc.getNumberOfPages() > 1) {
+      const tighter = await draw(true); if (tighter.getNumberOfPages() < doc.getNumberOfPages()) doc = tighter;
+      if (tighter.getNumberOfPages() < doc.getNumberOfPages()) if (tighter.getNumberOfPages() < doc.getNumberOfPages()) doc = tighter;
     }
 
     pageNumbers(doc, `${SHOWROOMS[roomOf(sel)].name}  ·  Quotation ${sel.quote_no}  ·  ${sel.client}`, 1, false);
