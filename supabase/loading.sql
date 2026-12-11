@@ -93,3 +93,6 @@ drop policy if exists "own showroom trucks" on public.loading_trucks;
 create policy "own showroom trucks" on public.loading_trucks for all to authenticated
   using (public.is_staff() and (public.is_admin() or showroom = public.my_showroom()))
   with check (public.is_staff() and (public.is_admin() or showroom = public.my_showroom()));
+
+-- new tables in this project do not get table rights by themselves (applied live 2026-12-11)
+grant select, insert, update, delete on public.loading_items, public.loading_trucks to authenticated;
