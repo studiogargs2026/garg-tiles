@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SalesDesk">
-  <link rel="stylesheet" href="style.css?v=55">
+  <link rel="stylesheet" href="style.css?v=56">
 </head>
 <body>
   <header class="bar">
@@ -213,7 +213,7 @@
       </div>
       <p id="sel-msg" class="muted"></p>
       <button id="sel-delete" type="button" class="ghost del-whole">Delete</button>
-      <p class="muted version">SalesDesk by Garg · App version 54</p>
+      <p class="muted version">SalesDesk by Garg · App version 55</p>
     </section>
 
     <section id="photo-view" hidden>
@@ -283,6 +283,161 @@
       <ul id="st-results" class="plain-list stock-list"></ul>
       <button id="st-more" class="primary more" hidden>Show more tiles</button>
     </section>
+
+    <section id="ld-view" hidden>
+      <div class="ld-top">
+        <h1>🚚 Morbi Loading</h1>
+        <select id="ld-room" aria-label="Showroom" hidden></select>
+        <p id="ld-room-name" class="muted"></p>
+      </div>
+      <div class="ld-tabs">
+        <button type="button" class="primary" data-ld-go="add">+ Add items</button>
+        <button type="button" class="ghost" data-ld-go="order">Order to factory</button>
+        <button type="button" class="ghost" data-ld-go="trucks">Trucks</button>
+      </div>
+      <div id="ld-chips" class="ld-chips"></div>
+      <div class="filters">
+        <select id="ld-brand" aria-label="Company"><option value="">All companies</option></select>
+        <select id="ld-group" aria-label="Group by"><option value="brand">Company wise</option><option value="client">Client wise</option></select>
+      </div>
+      <input id="ld-q" class="sel-search" type="search" placeholder="Search tile, client or truck no." autocomplete="off" enterkeyhint="search">
+      <p id="ld-status" class="muted"></p>
+      <div id="ld-list"></div>
+      <div class="ld-share-row">
+        <button type="button" class="ghost small" data-ld-share="pic">Share this list as picture</button>
+        <button type="button" class="ghost small" data-ld-share="wa">WhatsApp text</button>
+        <label class="choice ld-hide"><input type="checkbox" id="ld-hide-client"> Hide client names</label>
+      </div>
+      <div id="ld-selbar" class="ld-selbar" hidden>
+        <span id="ld-selcount"></span>
+        <button type="button" class="link" id="ld-selnone">Clear</button>
+        <button type="button" class="primary small" id="ld-selchange">Change status</button>
+      </div>
+    </section>
+
+    <section id="ld-add-view" hidden>
+      <h1>Add items</h1>
+      <p class="muted" id="ld-add-room"></p>
+      <div class="card pad">
+        <label>Client name <input id="ld-add-client" list="ld-clients" autocomplete="off" placeholder="e.g. Amar Roy (or Stock order)"></label>
+        <datalist id="ld-clients"></datalist>
+      </div>
+      <div class="card pad">
+        <h3>Find the tile</h3>
+        <div class="suggest-wrap">
+          <input id="ld-add-q" type="search" placeholder="Type tile name, e.g. Chambord" autocomplete="off" enterkeyhint="search">
+          <ul id="ld-add-suggest" class="suggest" hidden></ul>
+        </div>
+        <div id="ld-add-pick"></div>
+        <button type="button" class="link" id="ld-add-typed">Tile not in the app? Type it yourself</button>
+        <div id="ld-add-typed-form" hidden>
+          <label>Company <input id="ld-t-brand" list="ld-brands" autocomplete="off" placeholder="e.g. Gryphon"></label>
+          <datalist id="ld-brands"></datalist>
+          <label>Tile name <input id="ld-t-name" autocomplete="off"></label>
+          <div class="qty-row">
+            <label>Size <input id="ld-t-size" autocomplete="off" placeholder="e.g. 600x1200 or 4x2"></label>
+            <label>Finish <input id="ld-t-finish" list="ld-finishes" autocomplete="off" placeholder="e.g. Glossy"></label>
+          </div>
+          <datalist id="ld-finishes"><option>Glossy</option><option>Matt</option><option>Carving</option><option>Satin</option><option>Polished</option><option>Rustic</option><option>Punch</option><option>Decor</option><option>Highlighter</option></datalist>
+          <div class="qty-row">
+            <label>Pieces in 1 box <input id="ld-t-pcs" type="number" inputmode="numeric" placeholder="if you know"></label>
+            <label>Weight of 1 box (kg) <input id="ld-t-kg" type="number" inputmode="decimal" placeholder="if you know"></label>
+          </div>
+        </div>
+        <div id="ld-add-qty" hidden>
+          <div class="qty-row">
+            <label>Quantity <input id="ld-add-n" type="number" inputmode="decimal" placeholder="e.g. 20"></label>
+            <label>In <select id="ld-add-unit"><option value="box">Boxes</option><option value="pcs">Pieces</option><option value="sqft">Sq ft</option></select></label>
+          </div>
+          <button type="button" class="primary" id="ld-add-one">Add to the list below</button>
+        </div>
+        <p id="ld-add-msg" class="muted"></p>
+      </div>
+      <div class="card pad">
+        <h3>Items to save <span id="ld-draft-count" class="muted"></span></h3>
+        <ul id="ld-draft" class="plain-list ld-draft"></ul>
+        <label>Where are these now?
+          <select id="ld-add-status"></select>
+        </label>
+        <label id="ld-add-order-wrap" hidden>Factory order number <input id="ld-add-order" autocomplete="off" placeholder="e.g. SOP29788"></label>
+        <button type="button" class="primary" id="ld-add-save">Save items</button>
+        <p id="ld-save-msg" class="muted"></p>
+      </div>
+    </section>
+
+    <section id="ld-order-view" hidden>
+      <h1>Order list for a company</h1>
+      <p class="muted">Pick the company. The list shows the tiles, sizes and boxes only. Client names are never on it, and the same tile for many clients is added together.</p>
+      <label>Company <select id="ld-o-brand"></select></label>
+      <label class="choice"><input type="checkbox" id="ld-o-all"> Also show items already ordered</label>
+      <ul id="ld-o-items" class="plain-list ld-o-items"></ul>
+      <div id="ld-o-preview" class="card pad"></div>
+      <label>Note on the list (optional) <input id="ld-o-note" autocomplete="off" placeholder="e.g. Please send ready date"></label>
+      <div class="sel-actions">
+        <button type="button" class="primary" id="ld-o-pic">Share as picture</button>
+        <button type="button" class="ghost" id="ld-o-wa">WhatsApp text</button>
+      </div>
+      <div class="card pad">
+        <h3>After sending</h3>
+        <label>Factory order number <input id="ld-o-no" autocomplete="off" placeholder="e.g. SOP29788 (if you have it)"></label>
+        <button type="button" class="primary" id="ld-o-mark">Mark these as "Order placed"</button>
+        <p id="ld-o-msg" class="muted"></p>
+      </div>
+    </section>
+
+    <section id="ld-trucks-view" hidden>
+      <h1>Trucks</h1>
+      <details class="card pad" id="ld-new-truck">
+        <summary><b>+ New truck</b></summary>
+        <div id="ld-truck-form-new"></div>
+        <button type="button" class="primary" id="ld-truck-create">Save truck</button>
+      </details>
+      <p id="ld-trucks-msg" class="muted"></p>
+      <div id="ld-trucks"></div>
+    </section>
+
+    <section id="ld-truck-view" hidden>
+      <h1 id="ld-truck-title">Truck</h1>
+      <p id="ld-truck-info"></p>
+      <p id="ld-truck-sum" class="price"></p>
+      <div id="ld-truck-items"></div>
+      <div class="ld-share-row">
+        <button type="button" class="ghost small" data-ld-tshare="pic">Share truck list as picture</button>
+        <button type="button" class="ghost small" data-ld-tshare="wa">WhatsApp text</button>
+        <label class="choice ld-hide"><input type="checkbox" id="ld-t-hide-client"> Hide client names</label>
+      </div>
+      <details class="card pad" id="ld-truck-edit">
+        <summary><b>Change truck details</b> <span class="muted">number, transporter, driver, dates</span></summary>
+        <div id="ld-truck-form"></div>
+        <button type="button" class="primary" id="ld-truck-save">Save truck details</button>
+      </details>
+      <p id="ld-truck-msg" class="muted"></p>
+      <button type="button" class="primary" id="ld-truck-arrived">Truck has arrived: mark all its items received</button>
+      <button type="button" class="ghost del-whole" id="ld-truck-delete">Delete this truck</button>
+    </section>
+
+    <section id="ld-item-view" hidden>
+      <h1 id="ld-item-title">Item</h1>
+      <p id="ld-item-sub" class="muted"></p>
+      <div class="card pad" id="ld-item-form"></div>
+      <div class="sel-actions">
+        <button type="button" class="primary" id="ld-item-save">Save</button>
+      </div>
+      <p id="ld-item-msg" class="muted"></p>
+      <h3>History</h3>
+      <ul id="ld-item-log" class="plain-list ld-log"></ul>
+      <button type="button" class="ghost del-whole" id="ld-item-delete">Delete this item</button>
+    </section>
+
+    <div id="ld-sheet" class="order-sheet" hidden>
+      <div class="order-box">
+        <div class="order-head"><b id="ld-sheet-title">Change status</b><button type="button" class="link" id="ld-sheet-close">Close</button></div>
+        <div id="ld-sheet-status" class="ld-status-btns"></div>
+        <div id="ld-sheet-extra"></div>
+        <button type="button" class="primary" id="ld-sheet-apply" disabled>Save</button>
+        <p id="ld-sheet-msg" class="muted"></p>
+      </div>
+    </div>
 
     <section id="admin-view" hidden>
       <button id="admin-back" class="link">‹ Back</button>
@@ -357,16 +512,18 @@
     <button id="nav-stock" type="button"><span aria-hidden="true">▤</span> Stock</button>
     <button id="nav-sel" type="button"><span aria-hidden="true">☰</span> Selections</button>
     <button id="nav-quote" type="button"><span aria-hidden="true">₹</span> Quotes</button>
+    <button id="nav-load" type="button"><span aria-hidden="true">⇆</span> Loading</button>
   </nav>
 
   <script src="vendor/supabase.js"></script>
-  <script src="config.js?v=55"></script>
-  <script src="app.js?v=55"></script>
-  <script src="search.js?v=55"></script>
+  <script src="config.js?v=56"></script>
+  <script src="app.js?v=56"></script>
+  <script src="search.js?v=56"></script>
   <script src="vendor/jspdf.umd.min.js" defer></script>
-  <script src="selection.js?v=55"></script>
-  <script src="photo.js?v=55"></script>
-  <script src="stock.js?v=55"></script>
-  <script src="scan.js?v=55"></script>
+  <script src="selection.js?v=56"></script>
+  <script src="photo.js?v=56"></script>
+  <script src="stock.js?v=56"></script>
+  <script src="scan.js?v=56"></script>
+  <script src="loading.js?v=56"></script>
 </body>
 </html>

@@ -309,3 +309,55 @@ body[data-showroom="gsn"] {
 .kind-btn { flex: 1; min-width: 120px; padding: 10px; font: inherit; color: var(--ink); background: var(--card);
   border: 1px solid var(--line, #e5d9cc); border-radius: 10px; }
 .kind-btn.on { border-color: var(--accent); background: var(--soft); color: var(--accent); font-weight: 600; }
+
+/* Morbi loading (loading.js): its own screens, own colours per status */
+.ld-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ld-top h1 { margin: 6px 0; }
+.ld-top select { flex: 0 1 200px; }
+.ld-tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 6px 0 12px; }
+.ld-tabs button { padding: 12px 4px; font-size: .88rem; }
+.ld-chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 8px; scrollbar-width: none; }
+.ld-chip { flex: none; min-width: 92px; padding: 8px 10px; border: 1.5px solid var(--c); border-radius: 12px; background: var(--card);
+  color: var(--c); font-size: .8rem; font-weight: 600; text-align: left; line-height: 1.25; }
+.ld-chip b { display: block; font-size: 1.25rem; }
+.ld-chip small { display: block; color: var(--muted); font-weight: 400; font-size: .72rem; }
+.ld-chip.on { background: var(--c); color: #fff; }
+.ld-chip.on small { color: rgba(255, 255, 255, .85); }
+.ld-group { margin: 12px 0; }
+.ld-group-head { display: flex; justify-content: space-between; gap: 8px; padding: 8px 12px; color: #fff;
+  background: linear-gradient(100deg, #f6a25f, var(--accent)); font-size: .92rem; }
+.ld-group-head span { font-size: .82rem; text-align: right; }
+.ld-items { list-style: none; margin: 0; padding: 0; }
+.ld-item { display: flex; align-items: stretch; border-top: 1px solid var(--line); }
+.ld-item.on { background: var(--soft); }
+.ld-check { display: flex; align-items: center; padding: 0 4px 0 12px; margin: 0; }
+.ld-check input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+.ld-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 0; background: none;
+  color: inherit; text-align: left; }
+.ld-line { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: .88rem; }
+.ld-qty { color: var(--price); }
+.ld-pill { display: inline-block; padding: 1px 9px; border-radius: 10px; background: var(--c); color: #fff; font-size: .75rem; font-weight: 600; }
+.ld-share-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0; }
+.ld-hide { margin: 0; }
+.ld-selbar { position: fixed; z-index: 5; left: 0; right: 0; bottom: calc(66px + env(safe-area-inset-bottom)); display: flex; gap: 10px;
+  align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--ink); color: #fff; }
+.ld-selbar .link { color: #fff; text-decoration: underline; }
+#ld-sheet .order-box { overflow-y: auto; }
+.ld-status-btns { display: grid; gap: 8px; margin: 10px 0; }
+.ld-status-btns button { padding: 12px; border: 1.5px solid var(--c); border-radius: 12px; background: var(--card); color: var(--c);
+  font-weight: 600; text-align: left; }
+.ld-status-btns button.on { background: var(--c); color: #fff; }
+.ld-offers { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 6px 0 12px; }
+.ld-offers button { padding: 10px; border: 1.5px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink);
+  font-weight: 600; text-align: left; }
+.ld-offers button small { display: block; color: var(--muted); font-weight: 400; font-size: .75rem; }
+.ld-offers button.on { border-color: var(--accent); background: var(--soft); color: var(--accent); }
+.ld-draft-row { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: .9rem; }
+.ld-o-items li { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 6px 10px; }
+.ld-o-line { align-items: flex-start; }
+.ld-o-line input { margin-top: 4px; width: 20px; height: 20px; }
+.ld-truck { display: flex; flex-direction: column; gap: 4px; width: 100%; text-align: left; color: inherit; font: inherit; }
+.ld-truck.done { opacity: .7; }
+.ld-log li { font-size: .88rem; }
+.nav button#nav-load { white-space: nowrap; }
+.ld-item-status { margin: 0 0 14px; }
