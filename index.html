@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SalesDesk">
-  <link rel="stylesheet" href="style.css?v=56">
+  <link rel="stylesheet" href="style.css?v=57">
 </head>
 <body>
   <header class="bar">
@@ -213,7 +213,7 @@
       </div>
       <p id="sel-msg" class="muted"></p>
       <button id="sel-delete" type="button" class="ghost del-whole">Delete</button>
-      <p class="muted version">SalesDesk by Garg · App version 55</p>
+      <p class="muted version">SalesDesk by Garg · App version 56</p>
     </section>
 
     <section id="photo-view" hidden>
@@ -301,7 +301,8 @@
         <select id="ld-group" aria-label="Group by"><option value="brand">Company wise</option><option value="client">Client wise</option></select>
       </div>
       <input id="ld-q" class="sel-search" type="search" placeholder="Search tile, client or truck no." autocomplete="off" enterkeyhint="search">
-      <p id="ld-status" class="muted"></p>
+      <div class="ld-status-row"><p id="ld-status" class="muted"></p>
+        <span class="ld-tick-btns"><button type="button" class="link" id="ld-selall">Select all</button><button type="button" class="link" id="ld-selnone2" hidden>Unselect all</button></span></div>
       <div id="ld-list"></div>
       <div class="ld-share-row">
         <button type="button" class="ghost small" data-ld-share="pic">Share this list as picture</button>
@@ -310,7 +311,7 @@
       </div>
       <div id="ld-selbar" class="ld-selbar" hidden>
         <span id="ld-selcount"></span>
-        <button type="button" class="link" id="ld-selnone">Clear</button>
+        <button type="button" class="ld-unsel" id="ld-selnone">✕ Unselect all</button>
         <button type="button" class="primary small" id="ld-selchange">Change status</button>
       </div>
     </section>
@@ -346,9 +347,11 @@
         </div>
         <div id="ld-add-qty" hidden>
           <div class="qty-row">
-            <label>Quantity <input id="ld-add-n" type="number" inputmode="decimal" placeholder="e.g. 20"></label>
+            <label>Order quantity <input id="ld-add-n" type="number" inputmode="decimal" placeholder="e.g. 100"></label>
             <label>In <select id="ld-add-unit"><option value="box">Boxes</option><option value="pcs">Pieces</option><option value="sqft">Sq ft</option></select></label>
           </div>
+          <label>Client needs only <input id="ld-add-cq" type="number" inputmode="decimal" placeholder="leave empty if the client needs all"></label>
+          <p class="muted ld-hint">Ordering more than the client needs? E.g. order 100 boxes, client needs 10: type 100 above and 10 here. The other 90 are shown as stock.</p>
           <button type="button" class="primary" id="ld-add-one">Add to the list below</button>
         </div>
         <p id="ld-add-msg" class="muted"></p>
@@ -370,6 +373,7 @@
       <p class="muted">Pick the company. The list shows the tiles, sizes and boxes only. Client names are never on it, and the same tile for many clients is added together.</p>
       <label>Company <select id="ld-o-brand"></select></label>
       <label class="choice"><input type="checkbox" id="ld-o-all"> Also show items already ordered</label>
+      <p class="ld-tick-btns"><button type="button" class="link" id="ld-o-selall">Select all</button> · <button type="button" class="link" id="ld-o-selnone">Unselect all</button></p>
       <ul id="ld-o-items" class="plain-list ld-o-items"></ul>
       <div id="ld-o-preview" class="card pad"></div>
       <label>Note on the list (optional) <input id="ld-o-note" autocomplete="off" placeholder="e.g. Please send ready date"></label>
@@ -516,14 +520,14 @@
   </nav>
 
   <script src="vendor/supabase.js"></script>
-  <script src="config.js?v=56"></script>
-  <script src="app.js?v=56"></script>
-  <script src="search.js?v=56"></script>
+  <script src="config.js?v=57"></script>
+  <script src="app.js?v=57"></script>
+  <script src="search.js?v=57"></script>
   <script src="vendor/jspdf.umd.min.js" defer></script>
-  <script src="selection.js?v=56"></script>
-  <script src="photo.js?v=56"></script>
-  <script src="stock.js?v=56"></script>
-  <script src="scan.js?v=56"></script>
-  <script src="loading.js?v=56"></script>
+  <script src="selection.js?v=57"></script>
+  <script src="photo.js?v=57"></script>
+  <script src="stock.js?v=57"></script>
+  <script src="scan.js?v=57"></script>
+  <script src="loading.js?v=57"></script>
 </body>
 </html>
