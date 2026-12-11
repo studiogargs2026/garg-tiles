@@ -435,3 +435,9 @@ alter policy selections_read on public.selections
 alter policy selections_edit on public.selections
   using (public.is_staff() and (created_by = auth.uid() or public.is_admin() or public.shared_with_me(id)))
   with check (public.is_staff() and (created_by = auth.uid() or public.is_admin() or public.shared_with_me(id)));
+
+-- brand of a product added by hand (2026-12-11), so it comes back with its brand. Each product line
+-- now changes its own row while its name is typed or changed (no row for every half-typed name),
+-- and the Search screen shows these products too.
+alter table public.saved_products add column if not exists brand text;
+grant update (brand) on public.saved_products to authenticated;
