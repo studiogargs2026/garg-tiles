@@ -96,3 +96,6 @@ create policy "own showroom trucks" on public.loading_trucks for all to authenti
 
 -- new tables in this project do not get table rights by themselves (applied live 2026-12-11)
 grant select, insert, update, delete on public.loading_items, public.loading_trucks to authenticated;
+
+-- an order bigger than the client needs (order 100 box, client needs 10, the rest is stock): 2026-12-11
+alter table public.loading_items add column if not exists client_qty numeric check (client_qty is null or client_qty >= 0);

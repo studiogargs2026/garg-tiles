@@ -5,6 +5,14 @@
 // the showroom they picked, admins can see every showroom.
 views.push('ld-view', 'ld-add-view', 'ld-order-view', 'ld-trucks-view', 'ld-truck-view', 'ld-item-view');
 
+// the Loading screens have their own brighter colours (body.ld-mode in style.css)
+const LD_VIEWS = new Set(['ld-view', 'ld-add-view', 'ld-order-view', 'ld-trucks-view', 'ld-truck-view', 'ld-item-view']);
+const ldPlainShow = show;
+show = function (view, remember) {
+  ldPlainShow(view, remember);
+  document.body.classList.toggle('ld-mode', LD_VIEWS.has(view));
+};
+
 const LD_STATUS = [
   { id: 'to_order', label: 'To order', long: 'To order (not sent to factory yet)', color: '#7c5cbf' },
   { id: 'ordered', label: 'Order placed', long: 'Order placed in factory', color: '#3b78b5' },
@@ -48,6 +56,12 @@ function ldKg(it) {
   return b != null && Number(it.kg_per_box) > 0 ? b * Number(it.kg_per_box) : null;
 }
 function ldQtyText(it) { return `${ldNum(it.qty)} ${LD_UNIT[it.unit] || it.unit}`; }
+// order 100 box, client needs 10: "client 10, stock 90"
+function ldSplitText(it) {
+  const cq = Number(it.client_qty);
+  if (it.client_qty == null || it.client_qty === '' || !(cq < Number(it.qty))) return '';
+  return cq ? `client ${ldNum(cq)}, stock ${ldNum(Number(it.qty) - cq)}` : 'all stock';
+}
 function ldWeightText(kg) { return kg >= 1000 ? `${ldNum(kg / 1000, 2)} ton` : `${ldNum(kg, 0)} kg`; }
 
 // "540 box + 2 pcs · 15.2 ton" for a group of items
@@ -182,7 +196,7 @@ function ldItemRow(it, opts = {}) {
     ${opts.noCheck ? '' : `<label class="ld-check"><input type="checkbox" data-ld-check="${it.id}"${ldChecked.has(it.id) ? ' checked' : ''}></label>`}
     <button type="button" class="ld-item-main" data-ld-open="${it.id}">
       <span class="ld-name"><b>${esc(it.name)}</b> <span class="muted">${esc([ldSize(it), it.finish].filter(Boolean).join(' · '))}</span></span>
-      <span class="ld-line"><b class="ld-qty">${esc(ldQtyText(it))}</b>
+      <span class="ld-line"><b class="ld-qty">${esc(ldQtyText(it))}</b>${ldSplitText(it) ? `<span class="ld-split">${esc(ldSplitText(it))}</span>` : ''}
         ${opts.group === 'client' ? `<span>${esc(it.brand)}</span>` : opts.hideClient ? '' : `<span>${esc(it.client || 'No client name')}</span>`}
         ${ldRoomShown === 'all' ? `<span class="muted">${esc(SHOWROOMS[it.showroom]?.code || '')}</span>` : ''}</span>
       <span class="ld-line"><span class="ld-pill" style="--c:${st.color}">${esc(st.label)}</span> <span class="muted">${extra}</span></span>
@@ -220,7 +234,9 @@ function ldRender() {
 function ldSelBar() {
   for (const id of [...ldChecked]) if (!ldItems.some((i) => i.id === id)) ldChecked.delete(id);
   $('ld-selbar').hidden = !ldChecked.size || current !== 'ld-view';
-  $('ld-selcount').textContent = `${ldChecked.size} ticked`;
+  $('ld-selcount').textContent = `${ldChecked.size} selected`;
+  $('ld-selnone2').hidden = !ldChecked.size;
+  $('ld-selall').hidden = !ldShownItems().length;
 }
 
 $('nav-load').addEventListener('click', openLoading);
@@ -246,7 +262,20 @@ $('ld-list').addEventListener('click', (e) => {
   if (b) ldOpenItem(Number(b.dataset.ldOpen));
 });
 $('ld-selnone').addEventListener('click', () => { ldChecked.clear(); ldRender(); });
+$('ld-selnone2').addEventListener('click', () => { ldChecked.clear(); ldRender(); });
+$('ld-selall').addEventListener('click', () => { ldShownItems().forEach((i) => ldChecked.add(i.id)); ldRender(); });
 $('ld-selchange').addEventListener('click', () => ldOpenSheet([...ldChecked]));
+$('ld-seldel').addEventListener('click', async () => {
+  const items = ldItems.filter((i) => ldChecked.has(i.id));
+  if (!items.length) return;
+  const names = items.slice(0, 5).map((i) => `${i.name} (${ldQtyText(i)})`).join('\n') + (items.length > 5 ? `\n… and ${items.length - 5} more` : '');
+  if (!confirm(`Delete ${items.length} item${items.length === 1 ? '' : 's'}? This cannot be undone.\n\n${names}`)) return;
+  const { error } = await db.from('loading_items').delete().in('id', items.map((i) => i.id));
+  if (error) return ($('ld-status').textContent = 'Could not delete. Check your internet and try again.');
+  ldChecked.clear();
+  await ldLoad();
+  ldRender();
+});
 document.querySelector('.ld-tabs').addEventListener('click', (e) => {
   const go = e.target.closest('[data-ld-go]')?.dataset.ldGo;
   if (go === 'add') ldOpenAdd();
@@ -357,9 +386,13 @@ $('ld-sheet-apply').addEventListener('click', async () => {
       const part = one ? Number($('ld-s-part').value) : 0;
       if (one && part > 0 && part < Number(one.qty)) {
         const { id, created_at, updated_at, updated_name, log, created_by, ...copy } = one;
-        const { error } = await db.from('loading_items').insert({ ...copy, qty: Math.round((one.qty - part) * 100) / 100, truck_id: null });
+        // the client's boxes go first on the truck; whatever is left of them stays with the rest
+        const cq = one.client_qty == null ? null : Number(one.client_qty);
+        const { error } = await db.from('loading_items').insert({ ...copy, qty: Math.round((one.qty - part) * 100) / 100, truck_id: null,
+          client_qty: cq == null ? null : Math.max(0, Math.round((cq - Math.min(cq, part)) * 100) / 100) });
         if (error) throw error;
         patch.qty = part;
+        if (cq != null) patch.client_qty = Math.min(cq, part);
       }
     }
     if (st !== 'loaded' && st !== 'received') patch.truck_id = null;
@@ -397,9 +430,11 @@ function ldOpenItem(id, go = true) {
       <label>Finish <input id="ld-i-finish" list="ld-finishes" value="${esc(it.finish || '')}" autocomplete="off"></label>
     </div>
     <div class="qty-row">
-      <label>Quantity <input id="ld-i-qty" type="number" inputmode="decimal" value="${esc(it.qty)}"></label>
+      <label>Order quantity <input id="ld-i-qty" type="number" inputmode="decimal" value="${esc(it.qty)}"></label>
       <label>In <select id="ld-i-unit">${Object.entries({ box: 'Boxes', pcs: 'Pieces', sqft: 'Sq ft' }).map(([v, l]) => `<option value="${v}"${v === it.unit ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
     </div>
+    <label>Client needs only <input id="ld-i-cq" type="number" inputmode="decimal" value="${esc(it.client_qty ?? '')}" placeholder="empty = the client needs all"></label>
+    ${ldSplitText(it) ? `<p class="muted">${esc(ldSplitText(it))}</p>` : ''}
     <div class="qty-row">
       <label>Weight of 1 box (kg) <input id="ld-i-kg" type="number" inputmode="decimal" value="${esc(it.kg_per_box ?? '')}"></label>
       <label>Factory order no. <input id="ld-i-order" value="${esc(it.order_no || '')}" autocomplete="off"></label>
@@ -428,7 +463,9 @@ $('ld-item-save').addEventListener('click', async () => {
     size: size === ldSize(it) ? it.size : size || null, finish: v('ld-i-finish') || null,
     qty, unit: $('ld-i-unit').value, order_no: v('ld-i-order') || null, ready_by: v('ld-i-ready') || null,
     truck_id: Number(v('ld-i-truck')) || null, note: v('ld-i-note') || null,
+    client_qty: v('ld-i-cq') === '' ? null : Number(v('ld-i-cq')),
   };
+  if (patch.client_qty != null && !(patch.client_qty >= 0 && patch.client_qty <= qty)) return ($('ld-item-msg').textContent = 'The client\'s quantity must be between 0 and the order quantity.');
   const kg = Number(v('ld-i-kg'));
   if (kg > 0 && kg !== Number(it.kg_per_box)) { patch.kg_per_box = kg; patch.kg_estimated = false; }
   if (!kg) { patch.kg_per_box = null; patch.kg_estimated = false; }
@@ -440,6 +477,7 @@ $('ld-item-save').addEventListener('click', async () => {
   $('ld-item-msg').textContent = 'Saved.';
 });
 
+$('ld-item-delete2').addEventListener('click', () => $('ld-item-delete').click());
 $('ld-item-delete').addEventListener('click', async () => {
   const it = ldItems.find((i) => i.id === ldItemId);
   if (!it || !confirm(`Delete ${it.name} (${ldQtyText(it)}) for ${it.client || 'no client'}?`)) return;
@@ -534,6 +572,9 @@ $('ld-add-one').addEventListener('click', () => {
   const unit = $('ld-add-unit').value;
   const msg = (t) => ($('ld-add-msg').textContent = t);
   if (!(qty > 0)) return msg('Type the quantity.');
+  const cqText = $('ld-add-cq').value.trim();
+  const cq = cqText === '' ? null : Number(cqText);
+  if (cq != null && !(cq >= 0 && cq <= qty)) return msg('"Client needs only" must be less than the order quantity.');
   let row;
   if (ldPicked) {
     const o = ldPicked.offer || {};
@@ -556,7 +597,8 @@ $('ld-add-one').addEventListener('click', () => {
       finish: v('ld-t-finish') || null, pcs_per_box: pcs || null, box_sqft: box, kg_per_box: w.kg, kg_estimated: w.est };
     ['ld-t-name', 'ld-t-size', 'ld-t-finish', 'ld-t-pcs', 'ld-t-kg'].forEach((id) => ($(id).value = ''));
   }
-  ldDraft.push({ ...row, qty, unit, client: $('ld-add-client').value.trim() || null });
+  ldDraft.push({ ...row, qty, unit, client_qty: cq != null && cq < qty ? cq : null, client: $('ld-add-client').value.trim() || null });
+  $('ld-add-cq').value = '';
   msg(`Added ${row.name}. Add the next tile, or save below.`);
   $('ld-add-q').value = '';
   ldPicked = null;
@@ -570,7 +612,7 @@ function ldRenderDraft() {
   $('ld-draft-count').textContent = ldDraft.length ? `(${ldDraft.length})` : '';
   $('ld-draft').innerHTML = ldDraft.length
     ? ldDraft.map((d, i) => `<li class="ld-draft-row"><span><b>${esc(d.name)}</b> <span class="muted">${esc(d.brand)} · ${esc([ldSize(d), d.finish].filter(Boolean).join(' · '))}</span><br>
-      <b>${esc(ldQtyText(d))}</b> · ${esc(d.client || 'No client name')}${ldKg(d) ? ` · <span class="muted">${d.kg_estimated ? 'about ' : ''}${ldWeightText(ldKg(d))}</span>` : ''}</span>
+      <b>${esc(ldQtyText(d))}</b>${ldSplitText(d) ? ` (${esc(ldSplitText(d))})` : ''} · ${esc(d.client || 'No client name')}${ldKg(d) ? ` · <span class="muted">${d.kg_estimated ? 'about ' : ''}${ldWeightText(ldKg(d))}</span>` : ''}</span>
       <button type="button" class="link" data-ld-undraft="${i}">Remove</button></li>`).join('')
     : '<li class="muted">Nothing added yet.</li>';
   $('ld-add-save').disabled = !ldDraft.length;
@@ -632,7 +674,7 @@ function ldOrderItems(reset) {
   $('ld-o-items').innerHTML = items.length
     ? items.map((it) => `<li><label class="choice ld-o-line"><input type="checkbox" data-ld-o="${it.id}"${ldOrderTicked.has(it.id) ? ' checked' : ''}>
       <span><b>${esc(it.name)}</b> ${esc([ldSize(it), it.finish].filter(Boolean).join(' · '))} · <b>${esc(ldQtyText(it))}</b><br>
-      <span class="muted">${esc(it.client || 'No client name')} · ${esc(LD_ST[it.status].label)}</span></span></label></li>`).join('')
+      <span class="muted">${esc(it.client || 'No client name')}${ldSplitText(it) ? ' (' + esc(ldSplitText(it)) + ')' : ''} · ${esc(LD_ST[it.status].label)}</span></span></label></li>`).join('')
     : '<li class="muted">No items "To order" for this company. Tick "Also show items already ordered" to see the others.</li>';
   ldOrderPreview();
 }
@@ -665,6 +707,8 @@ function ldOrderPreview() {
 }
 
 $('ld-o-brand').addEventListener('change', () => ldOrderItems(true));
+$('ld-o-selall').addEventListener('click', () => { ldOrderCandidates().forEach((i) => ldOrderTicked.add(i.id)); ldOrderItems(false); });
+$('ld-o-selnone').addEventListener('click', () => { ldOrderTicked.clear(); ldOrderItems(false); });
 $('ld-o-all').addEventListener('change', () => ldOrderItems(false));
 $('ld-o-items').addEventListener('change', (e) => {
   const id = Number(e.target.dataset.ldO);
@@ -860,13 +904,13 @@ function ldShareList(how, title, sub, items, hideClient, by) {
   };
   const rowOf = (it) => {
     const second = by === 'client' && !hideClient ? it.brand : hideClient ? '' : it.client || '';
-    return [it.name, ldSize(it), it.finish || '', ldQtyText(it), ...(hideClient && by !== 'client' ? [] : [second]), statusOf(it)];
+    return [it.name, ldSize(it), it.finish || '', ldQtyText(it) + (!hideClient && ldSplitText(it) ? ` (${ldSplitText(it)})` : ''), ...(hideClient && by !== 'client' ? [] : [second]), statusOf(it)];
   };
   if (how === 'wa') {
     const lines = [`*${title}*`, sub, ''];
     for (const [k, list] of groups) {
       lines.push(`*${hideClient && by === 'client' ? k : k}* (${ldTotals(list).text})`);
-      list.forEach((it) => lines.push(`- ${it.name} ${ldSize(it)}${it.finish ? ' ' + it.finish : ''}: *${ldQtyText(it)}*${hideClient ? '' : ` (${by === 'client' ? it.brand : it.client || 'no client'})`}, ${statusOf(it)}`));
+      list.forEach((it) => lines.push(`- ${it.name} ${ldSize(it)}${it.finish ? ' ' + it.finish : ''}: *${ldQtyText(it)}*${!hideClient && ldSplitText(it) ? ` (${ldSplitText(it)})` : ''}${hideClient ? '' : ` (${by === 'client' ? it.brand : it.client || 'no client'})`}, ${statusOf(it)}`));
       lines.push('');
     }
     return ldWhatsApp(lines.join('\n'));

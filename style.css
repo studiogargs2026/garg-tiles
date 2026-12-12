@@ -361,3 +361,38 @@ body[data-showroom="gsn"] {
 .ld-log li { font-size: .88rem; }
 .nav button#nav-load { white-space: nowrap; }
 .ld-item-status { margin: 0 0 14px; }
+
+/* Loading screens: their own bright, lively colours (Kirti 2026-12-11), the same in every showroom */
+body.ld-mode, body.ld-mode[data-showroom] {
+  --bg: #f6f1ff; --line: #e6dcff; --accent: #7b2ff7; --accent-2: #f72585; --soft: #f1e8ff; --price: #0a9e88;
+  --shadow: 0 3px 14px rgba(123, 47, 247, .14); --glow: rgba(123, 47, 247, .18);
+  background: linear-gradient(165deg, #f3ecff 0%, #fff0f8 45%, #e8fbf6 100%) fixed;
+}
+body.ld-mode .bar { background: linear-gradient(100deg, #7b2ff7, #c22ae0 50%, #f72585); box-shadow: 0 3px 16px rgba(123, 47, 247, .35); }
+body.ld-mode h1 { background: linear-gradient(90deg, #7b2ff7, #f72585); -webkit-background-clip: text; background-clip: text; color: transparent; }
+body.ld-mode .primary { background: linear-gradient(100deg, #00b4d8, #7b2ff7); box-shadow: 0 3px 12px rgba(0, 180, 216, .3); }
+body.ld-mode .ghost { border-color: #7b2ff7; color: #7b2ff7; }
+body.ld-mode .card { border-color: #eadfff; box-shadow: 0 3px 14px rgba(123, 47, 247, .10); }
+body.ld-mode .ld-group-head { background: linear-gradient(100deg, #ff8a00, #ff3d7f); }
+body.ld-mode .ld-tabs .primary { background: linear-gradient(100deg, #ff8a00, #f72585); box-shadow: 0 3px 12px rgba(247, 37, 133, .3); }
+body.ld-mode .ld-tabs .ghost { background: #fff; }
+body.ld-mode .ld-chip { background: #fff; box-shadow: 0 2px 8px rgba(30, 41, 59, .06); }
+body.ld-mode .ld-chip.on { background: var(--c); }
+body.ld-mode .nav { background: #fff; box-shadow: 0 -3px 14px rgba(123, 47, 247, .14); }
+body.ld-mode .nav button { color: #7b2ff7; background: #f6f1ff; border-color: #e6dcff; }
+body.ld-mode #nav-load { color: #fff; background: linear-gradient(100deg, #7b2ff7, #f72585); border-color: transparent; }
+body.ld-mode .ld-item.on { background: #f1e8ff; }
+.ld-split { padding: 0 8px; border-radius: 8px; background: #fff4c2; color: #7a5a00; font-size: .78rem; font-weight: 600; }
+.ld-hint { margin: -4px 0 12px; font-size: .82rem; }
+.ld-status-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.ld-status-row #ld-status { flex: 1; margin: 10px 0 4px; }
+.ld-tick-btns { display: flex; gap: 12px; white-space: nowrap; }
+.ld-tick-btns .link { font-weight: 600; }
+.ld-unsel { padding: 8px 12px; border: 1.5px solid #fff; border-radius: 10px; background: transparent; color: #fff; font-weight: 600; }
+.ld-selbar { background: linear-gradient(100deg, #3a0ca3, #7b2ff7); border-radius: 14px 14px 0 0; }
+body.ld-mode .ghost.ld-del { border-color: var(--error); color: var(--error); }
+.ld-selbar { flex-wrap: wrap; }
+.ld-selbar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ld-selbar #ld-selcount { align-self: center; font-weight: 600; }
+.ld-selbar button { width: 100%; padding: 10px 8px; }
+#ld-item-delete { display: none; }
