@@ -280,7 +280,7 @@ async function openSelections(kind = listKind) {
   $('sel-admin').hidden = !isAdmin;
   // the database only gives each person their own; admins get everyone's
   const [{ data, error }, people, shares] = await Promise.all([
-    db.from('selections').select('id, client, quote_no, updated_at, showroom, created_by, total, kind:data->>kind, phone:data->>phone').order('updated_at', { ascending: false }).limit(1000),
+    db.from('selections').select('id, client, quote_no, created_at, updated_at, showroom, created_by, total, kind:data->>kind, phone:data->>phone').order('updated_at', { ascending: false }).limit(1000),
     isAdmin ? staffNames() : {},
     loadShares(),
   ]);
@@ -341,8 +341,13 @@ function showSelectionList() {
   const tag = (s) => `<span class="room-tag ${roomOf(s)}">${SHOWROOMS[roomOf(s)].code}</span>`;
   $('sel-list').innerHTML = rows.length ? rows.map((s) => `<li class="card sel-row"><button data-sel="${s.id}">
       <span><b>${esc(s.client)}</b>${isAdmin ? tag(s) : ''}${isAdmin ? `<span class="who">by ${esc(staff[s.created_by] || 'Unknown')}</span>` : ''}${sharedNote(s)}</span>
-      <span class="muted">${s.quote_no ? 'Quote ' + esc(s.quote_no) + ' · ' : ''}${s.total && listKind === 'quotation' ? '₹' + money(s.total) + ' · ' : ''}${new Date(s.updated_at).toLocaleDateString('en-IN')}</span>
+      <span class="muted">${s.quote_no ? 'Quote ' + esc(s.quote_no) + ' · ' : ''}${s.total && listKind === 'quotation' ? '₹' + money(s.total) + ' · ' : ''}${new Date(s.created_at || s.updated_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}<span class="edited">Last edited ${editedAt(s.updated_at)}</span></span>
     </button></li>`).join('') : `<li class="muted">${allSelections.some((s) => kindOf(s) === listKind) ? (words.length ? 'No client matches this search.' : 'Nothing matches these filters.') : `No ${listKind}s yet. Tap "New ${listKind}" to start one.`}</li>`;
+}
+
+// "12/12/2026, 3:45 PM" in India time, for the Last edited line on the lists
+function editedAt(t) {
+  return new Date(t).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\b(am|pm)\b/, (m) => m.toUpperCase());
 }
 
 // admins see who else was given access; a Sales Executive sees which ones were shared with them

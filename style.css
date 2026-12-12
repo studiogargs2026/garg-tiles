@@ -396,3 +396,4 @@ body.ld-mode .ghost.ld-del { border-color: var(--error); color: var(--error); }
 .ld-selbar #ld-selcount { align-self: center; font-weight: 600; }
 .ld-selbar button { width: 100%; padding: 10px 8px; }
 #ld-item-delete { display: none; }
+.sel-row .edited { display: block; font-size: .78rem; margin-top: 3px; color: #b4532a; }
