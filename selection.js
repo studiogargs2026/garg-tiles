@@ -1078,13 +1078,13 @@ function showQuick(saved, data, turn) {
   if (!data.length && !saved.length) { $('qa-list').innerHTML = '<li class="muted qa-none">Not found. Use "+ Product not in the app" in the area.</li>'; $('qa-list').hidden = false; return; }
   $('qa-list').innerHTML = saved.map((p, k) => `<li><button type="button" data-saved="${k}">
     ${savedPhotos.get(p.id) ? `<img src="${savedPhotos.get(p.id)}" alt="">` : `<span class="dot" data-photo="${p.id}"></span>`}
-    <span><b>${esc(p.name)}</b> <span class="muted">${esc([p.size, 'added by hand before'].filter(Boolean).join(' · '))}</span></span></button></li>`).join('')
+    <span><b>${esc(p.name)}</b> <span class="muted">${esc([p.brand, p.size, 'added by hand before'].filter(Boolean).join(' · '))}</span></span></button></li>`).join('')
     + data.map((t) => `<li><button type="button" data-${t.fit ? 'fit' : 'id'}="${t.id}">
     ${thumbSpot(t.thumb_path)}
     <span><b>${esc(t.name)}</b> <span class="muted">${esc(t.brand)}${t.fit ? ` · <span class="fit-code">${esc(t.code)} · MRP ₹${money(t.mrp)}</span>` : ''}</span></span></button></li>`).join('');
   $('qa-list').hidden = false;
   fillThumbs($('qa-list'), () => turn === qaTurn);
-  fillSavedPhotos(saved, turn);
+  fillSavedPhotos($('qa-list'), () => turn === qaTurn);
 }
 
 async function serverQuick(q, turn) {
@@ -1120,9 +1120,7 @@ $('qa-list').addEventListener('click', async (e) => {
   const area = sel.data.areas[target];
   if (btn.dataset.saved) {
     const p = qaSaved[Number(btn.dataset.saved)];
-    const photo = await savedPhoto(p.id);
-    area.items.push({ kind: 'other', desc: p.name, role: p.role || 'Other', size: p.size || '', qty: '', unit: p.unit || 'Pcs', rate: p.rate ?? '', photo: photo || null, disc: sel.data.discAll || '',
-      pcs: p.pcs ?? '', boxSqft: p.box_sqft ?? '', boxes: '' });
+    area.items.push(savedItem(p, await savedPhoto(p.id)));
     renderSelection();
     changed(true);
     $('qa-msg').textContent = `Added ${p.name} to ${area.name || `Area ${target + 1}`}`;
@@ -1154,7 +1152,9 @@ document.addEventListener('click', (e) => { if (!e.target.closest('.qa-wrap')) h
 // ---------- products added by hand, kept for next time ----------
 
 // Every "+ Product not in the app" with a name is kept in saved_products when the selection saves,
-// so anyone can add it again from the box at the top. Only rows that changed are sent.
+// so anyone can find it again: in the box at the top of a selection and on the Search screen.
+// Each product line keeps the row it made (it.sid), so a name typed letter by letter, or changed
+// later, updates that one row instead of leaving a row for every half-typed name.
 let qaSaved = [];
 const keptProducts = new Map();       // key -> what was last sent
 
@@ -1162,26 +1162,44 @@ function productKey(name, size) {
   return `${name.trim().toLowerCase()}|${(size || '').trim().toLowerCase()}`;
 }
 
-// The list (without pictures) is kept on the phone and fetched again each time the box is tapped;
+// The list (without pictures) is kept on the phone and fetched again each time a search box is tapped;
 // pictures come for the few shown.
 let savedList = [];
 const savedPhotos = new Map();        // id -> picture
-// the box packing columns (pcs, box_sqft) are used once the database has them
+// the extra columns (box packing pcs, box_sqft and the brand) are used once the database has them
 let savedBoxCols = true;
-async function loadSaved() {
-  const cols = 'id, name, size, role, unit, rate';
-  let { data, error } = await db.from('saved_products').select(savedBoxCols ? `${cols}, pcs, box_sqft` : cols).order('updated_at', { ascending: false });
-  if (error && savedBoxCols) {
-    savedBoxCols = false;
-    ({ data } = await db.from('saved_products').select(cols).order('updated_at', { ascending: false }));
-  }
-  if (data) savedList = data;
+let savedLoading = null;
+let savedAt = 0;                      // when the list last came
+function loadSaved() {
+  if (savedLoading) return savedLoading;
+  savedLoading = (async () => {
+    const cols = 'id, name, size, role, unit, rate';
+    let { data, error } = await db.from('saved_products').select(savedBoxCols ? `${cols}, pcs, box_sqft, brand` : cols).order('updated_at', { ascending: false });
+    if (error && savedBoxCols) {
+      savedBoxCols = false;
+      ({ data } = await db.from('saved_products').select(cols).order('updated_at', { ascending: false }));
+    }
+    if (data) { savedList = data; savedAt = Date.now(); }
+  })().finally(() => { savedLoading = null; });
+  return savedLoading;
 }
 
-function findSaved(q) {
+// names that hold every typed word (brand and size count too); the same name and size only once
+function findSaved(q, n = 5) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
-  return savedList.filter((p) => words.every((w) => p.name.toLowerCase().includes(w))).slice(0, 5);
+  const seen = new Set();
+  const out = [];
+  for (const p of savedList) {
+    const text = `${p.name} ${p.size || ''} ${p.brand || ''}`.toLowerCase();
+    if (!words.every((w) => text.includes(w))) continue;
+    const k = productKey(p.name, p.size);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(p);
+    if (out.length >= n) break;
+  }
+  return out;
 }
 
 async function savedPhoto(id) {
@@ -1193,41 +1211,105 @@ async function savedPhoto(id) {
   return savedPhotos.get(id);
 }
 
-async function fillSavedPhotos(saved, turn) {
-  const need = saved.filter((p) => !savedPhotos.has(p.id)).map((p) => p.id);
+// swaps the dots in a list of suggestions for the pictures of the hand-added products
+async function fillSavedPhotos(list, stillShown) {
+  const spots = [...list.querySelectorAll('[data-photo]')];
+  const need = [...new Set(spots.map((s) => Number(s.dataset.photo)).filter((id) => !savedPhotos.has(id)))];
   if (need.length) {
     const { data } = await db.from('saved_products').select('id, photo').in('id', need);
     for (const r of data || []) savedPhotos.set(r.id, r.photo || '');
   }
-  if (turn !== qaTurn) return;
-  for (const s of $('qa-list').querySelectorAll('[data-photo]')) {
+  if (!stillShown()) return;
+  for (const s of spots) {
     const photo = savedPhotos.get(Number(s.dataset.photo));
-    if (!photo) continue;
+    if (!photo || !s.isConnected) continue;
     const img = document.createElement('img');
     img.src = photo; img.alt = '';
     s.replaceWith(img);
   }
 }
 
-async function keepProducts() {
-  const rows = new Map();
-  for (const a of sel.data.areas) for (const it of a.items) {
-    if (it.kind !== 'other' || !(it.desc || '').trim()) continue;
-    const row = { name: it.desc.trim(), size: (it.size || '').trim(), role: it.role || null, unit: it.unit || null,
-      rate: it.rate === '' || it.rate == null ? null : Number(it.rate), photo: it.photo || null,
-      pcs: Number(it.pcs) > 0 ? Number(it.pcs) : null, box_sqft: Number(it.boxSqft) > 0 ? Number(it.boxSqft) : null };
-    rows.set(productKey(row.name, row.size), row);
-  }
-  const fresh = [...rows].filter(([k, r]) => keptProducts.get(k) !== JSON.stringify(r));
-  if (!fresh.length) return;
-  const at = new Date().toISOString();
-  const { error } = await db.from('saved_products').upsert(fresh.map(([, { pcs, box_sqft, ...r }]) =>
-    ({ ...r, ...(savedBoxCols ? { pcs, box_sqft } : {}), updated_at: at })), { onConflict: 'key' });
-  if (error) return;
-  for (const [k, r] of fresh) keptProducts.set(k, JSON.stringify(r));
-  savedPhotos.clear();
-  loadSaved();
+// a product line made from a product added by hand before
+function savedItem(p, photo) {
+  return { kind: 'other', desc: p.name, role: p.role || 'Other', size: p.size || '', qty: '', unit: p.unit || 'Pcs', rate: p.rate ?? '',
+    photo: photo || null, disc: sel.data.discAll || '', pcs: p.pcs ?? '', boxSqft: p.box_sqft ?? '', boxes: '', ...(p.brand ? { brand: p.brand } : {}) };
 }
+
+// the product lines typed by hand: "+ Product not in the app", and fittings put in a quote without a match
+function handLines() {
+  const out = [];
+  for (const a of sel.data.areas) for (const it of a.items) {
+    const hand = it.kind === 'other' || (it.kind === 'fit' && !it.fid);
+    const name = String((it.kind === 'other' ? it.desc : it.name) || '').trim();
+    if (!hand || !name) continue;
+    const row = { name, size: (it.size || '').trim(), role: it.kind === 'fit' ? 'Fitting' : it.role || null, unit: it.unit || null,
+      rate: it.rate === '' || it.rate == null ? null : Number(it.rate), photo: it.photo || null,
+      pcs: Number(it.pcs) > 0 ? Number(it.pcs) : null, box_sqft: Number(it.boxSqft) > 0 ? Number(it.boxSqft) : null,
+      brand: (it.brand || '').trim() || null };
+    out.push({ it, row, key: productKey(row.name, row.size) });
+  }
+  return out;
+}
+
+function savedRow({ pcs, box_sqft, brand, ...r }, at) {
+  return { ...r, ...(savedBoxCols ? { pcs, box_sqft, brand } : {}), updated_at: at };
+}
+
+// one at a time, so a line typed fast never makes two rows
+let keeping = Promise.resolve();
+function keepProducts() {
+  keeping = keeping.then(keepNow, keepNow);
+  return keeping;
+}
+
+async function keepNow() {
+  const lines = handLines().filter(({ it, row, key }) => !(keptProducts.get(key) === JSON.stringify(row) && it.sidKey === key));
+  if (!lines.length) return;
+  if (Date.now() - savedAt > 60e3) await loadSaved();
+  const at = new Date().toISOString();
+  let any = false;
+  const done = new Set();
+  for (const { it, row, key } of lines) {
+    const text = JSON.stringify(row);
+    if (done.has(key)) continue;
+    done.add(key);
+    if (it.sidOf !== sel.id) { delete it.sid; delete it.sidOf; }   // a copied quotation's line does not own the row
+    const taken = savedList.some((p) => p.id !== it.sid && productKey(p.name, p.size) === key);
+    // the line's own row, renamed or changed: change that row, unless another row already has the new name
+    if (it.sid && !taken) {
+      const { data, error } = await db.from('saved_products').update(savedRow(row, at)).eq('id', it.sid).select('id');
+      if (!error && data?.length) {
+        it.sidKey = key; keptProducts.set(key, text); any = true;
+        savedList = [{ ...row, id: it.sid }, ...savedList.filter((p) => p.id !== it.sid)];
+        continue;
+      }
+    }
+    // a name nobody saved before becomes this line's own row; a name already there is only brought up to date
+    const own = !taken;
+    const { data, error } = await db.from('saved_products').upsert(savedRow(row, at), { onConflict: 'key' }).select('id').single();
+    if (error) continue;
+    if (own) { it.sid = data.id; it.sidOf = sel.id; } else { delete it.sid; delete it.sidOf; }
+    it.sidKey = key;
+    keptProducts.set(key, text);
+    savedList = [{ ...row, id: data.id }, ...savedList.filter((p) => p.id !== data.id)];
+    any = true;
+  }
+  if (any) savedPhotos.clear();
+}
+
+// a product added by hand before, tapped on the Search screen while adding products to an area
+window.pickSaved = async function (id) {
+  if (pickArea === null || current !== 'search-view') return false;
+  const p = savedList.find((r) => r.id === id);
+  if (!p) return false;
+  const area = sel.data.areas[pickArea];
+  stopPicking();
+  area.items.push(savedItem(p, await savedPhoto(id)));
+  history.back();
+  renderSelection();
+  changed(true);
+  return true;
+};
 
 // a picture of a product that is not in the app, kept small inside the selection itself
 async function addPhoto(it, file) {

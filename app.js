@@ -319,27 +319,69 @@ async function runSearch(more = false) {
   $('status').textContent = 'Searching…';
   $('more').hidden = true;
   // typed words with no brand or size chosen also find bathroom fittings, shown after the tiles
+  const words = !more && shownQuery && !f.p_brand && !f.p_size;
   const [{ data, error }, { data: fits }] = await Promise.all([
     db.rpc('browse_tiles', { q: shownQuery, ...f, p_offset: lastResults.length, p_limit: PAGE }),
-    !more && shownQuery && !f.p_brand && !f.p_size ? db.rpc('browse_fittings', { q: fitQuery(shownQuery), p_offset: 0, p_limit: PAGE }) : { data: [] },
+    words ? db.rpc('browse_fittings', { q: fitQuery(shownQuery), p_offset: 0, p_limit: PAGE }) : { data: [] },
+    words && !savedAt ? loadSaved().catch(() => {}) : null,
   ]);
   if (turn !== searchTurn) return;
+  // products typed in by hand in a quotation before come first: they are not in any catalog
+  const hand = words ? findSaved(shownQuery, 20) : [];
   if (error) return ($('status').textContent = 'Could not search. Check your internet and try again.');
   const have = new Set(lastResults.map((t) => t.id));
   const fresh = data.filter((t) => !have.has(t.id));
   lastResults = lastResults.concat(fresh);
   const n = lastResults.length;
   const nf = fits?.length || 0;
-  $('status').textContent = n || nf ? [n && `${n}${data.length === PAGE ? '+' : ''} tile${n > 1 ? 's' : ''}`, nf && `${nf}${nf === PAGE ? '+' : ''} fitting${nf > 1 ? 's' : ''}`].filter(Boolean).join(' · ')
+  const nh = hand.length;
+  $('status').textContent = n || nf || nh ? [n && `${n}${data.length === PAGE ? '+' : ''} tile${n > 1 ? 's' : ''}`, nf && `${nf}${nf === PAGE ? '+' : ''} fitting${nf > 1 ? 's' : ''}`,
+    nh && `${nh}${nh === 20 ? '+' : ''} added by hand before`].filter(Boolean).join(' · ')
     : 'No tiles found. Try fewer words or change the filters.';
   $('more').hidden = data.length < PAGE;
   const urls = await signedUrls([...fresh, ...(fits || [])].map((t) => t.thumb_path));
   if (turn !== searchTurn) return;
-  $('results').insertAdjacentHTML('beforeend', fresh.map((t) => `
+  $('results').insertAdjacentHTML('beforeend', hand.map(handCard).join('') + fresh.map((t) => `
     <li class="card"><button data-id="${t.id}">
       ${urls[t.thumb_path] ? `<img src="${urls[t.thumb_path]}" alt="" loading="lazy">` : '<div class="thumb-empty"></div>'}
       <div class="info"><div class="name">${esc(t.name)}</div><div class="muted">${esc(t.brand)}</div></div>
     </button></li>`).join('') + (fits || []).map((t) => fitCard(t, urls)).join(''));
+  if (nh) fillSavedPhotos($('results'), () => turn === searchTurn);
+}
+
+// a product typed in by hand in a quotation before (selection.js keeps them)
+const handCard = (p) => `
+    <li class="card"><button data-saved="${p.id}">
+      <div class="thumb-empty" data-photo="${p.id}"></div>
+      <div class="info"><div class="name">${esc(p.name)}</div><div class="muted">${esc([p.brand, p.size].filter(Boolean).join(' · '))}</div><div class="muted">Added by hand before</div></div>
+    </button></li>`;
+
+const handLine = (p) => `<li><button type="button" data-saved="${p.id}">
+    <span class="dot" data-photo="${p.id}"></span>
+    <span><b>${esc(p.name)}</b> <span class="muted">${esc([p.brand, p.size, 'added by hand before'].filter(Boolean).join(' · '))}</span></span></button></li>`;
+
+async function pickOrOpenSaved(id) {
+  if (window.pickSaved && (await window.pickSaved(id))) return;
+  openSaved(id);
+}
+
+// a product added by hand before: what was typed for it, and its picture if one was added
+async function openSaved(id) {
+  const p = savedList.find((r) => r.id === id);
+  if (!p) return;
+  show('tile-view');
+  shownTile = null;
+  const photo = await savedPhoto(id).catch(() => null);
+  const rate = p.rate == null ? '' : `<p class="price">${rupees(p.rate, 0)} <span class="muted">per ${esc((p.unit || 'Pcs').toLowerCase())} (rate used last time)</span></p>`;
+  $('tile').innerHTML = `
+    ${photo ? `<img class="hero" src="${photo}" alt="${esc(p.name)}">` : ''}
+    <h1>${esc(p.name)}</h1>
+    <p class="muted">${esc([p.brand, p.size, p.role && p.role !== 'Other' ? p.role : ''].filter(Boolean).join(' · '))}</p>
+    <div class="card pad">
+      ${rate}
+      ${p.pcs ? `<p>Pieces in 1 box: ${esc(String(p.pcs))}</p>` : ''}
+      <p class="muted">Added by hand in a quotation. It is not in any catalog, so check the price before using it.</p>
+    </div>`;
 }
 
 $('search-form').addEventListener('submit', (e) => {
@@ -361,13 +403,20 @@ let suggestTimer = null;
 let suggestTurn = 0;
 function hideSuggest() { $('suggest').hidden = true; suggestTurn++; }
 
-function showSuggest(data, turn) {
-  if (!data.length) return ($('suggest').hidden = true);
-  $('suggest').innerHTML = data.map((t) => `<li><button type="button" data-${t.fit ? 'fit' : 'id'}="${t.id}">
+function showSuggest(data, turn, hand = []) {
+  if (!data.length && !hand.length) return ($('suggest').hidden = true);
+  $('suggest').innerHTML = hand.map(handLine).join('') + data.map((t) => `<li><button type="button" data-${t.fit ? 'fit' : 'id'}="${t.id}">
     ${thumbSpot(t.thumb_path)}
     <span><b>${esc(t.name)}</b> <span class="muted">${esc(t.brand)}${t.fit ? ' · ' + esc(t.code) : ''}</span></span></button></li>`).join('');
   $('suggest').hidden = false;
   fillThumbs($('suggest'), () => turn === suggestTurn);
+  if (hand.length) fillSavedPhotos($('suggest'), () => turn === suggestTurn);
+}
+
+// products added by hand before that hold the typed words; none while a brand or size is chosen
+function handFound(q) {
+  const f = filters();
+  return f.p_brand || f.p_size || fitBrand() || typeof findSaved !== 'function' ? [] : findSaved(q, 3);
 }
 
 async function serverSuggest(q, turn) {
@@ -377,7 +426,7 @@ async function serverSuggest(q, turn) {
     f.p_brand || f.p_size ? { data: [] } : db.rpc('suggest_fittings', { q: fitQuery(q) }),
   ]);
   if (turn !== suggestTurn) return;
-  showSuggest([...(tiles || []), ...(fits || []).filter((t) => !fb || t.brand === fb).map((t) => ({ ...t, fit: true }))], turn);
+  showSuggest([...(tiles || []), ...(fits || []).filter((t) => !fb || t.brand === fb).map((t) => ({ ...t, fit: true }))], turn, handFound(q));
 }
 
 $('q').addEventListener('input', () => {
@@ -388,14 +437,19 @@ $('q').addEventListener('input', () => {
   const f = filters(), fb = fitBrand();
   const found = f.p_size ? null : findQuick(q, { tiles: !fb, fits: !f.p_brand, brand: f.p_brand, fitBrand: fb });
   if (found) {
-    showSuggest([...found.tiles, ...found.fits.map((t) => ({ ...t, fit: true }))], turn);
+    const hand = handFound(q);
+    showSuggest([...found.tiles, ...found.fits.map((t) => ({ ...t, fit: true }))], turn, hand);
     // a spelling mistake: the server finds names that are close
-    if (found.tiles.length || found.fits.length || fb || !q.split(/\s+/).some((w) => w.length >= 4)) return;
+    if (found.tiles.length || found.fits.length || hand.length || fb || !q.split(/\s+/).some((w) => w.length >= 4)) return;
   }
   suggestTimer = setTimeout(() => serverSuggest(q, turn), found ? 300 : 150);
 });
 
+$('q').addEventListener('focus', () => { if (typeof loadSaved === 'function') loadSaved().catch(() => {}); });
+
 $('suggest').addEventListener('click', (e) => {
+  const saved = e.target.closest('button[data-saved]');
+  if (saved) { hideSuggest(); return pickOrOpenSaved(Number(saved.dataset.saved)); }
   const fit = e.target.closest('button[data-fit]');
   if (fit) { hideSuggest(); return pickOrOpenFit(Number(fit.dataset.fit)); }
   const btn = e.target.closest('button[data-id]');
@@ -414,6 +468,8 @@ $('results').addEventListener('click', (e) => {
   if (btn) pickOrOpen(Number(btn.dataset.id));
   const fit = e.target.closest('button[data-fit]');
   if (fit) pickOrOpenFit(Number(fit.dataset.fit));
+  const saved = e.target.closest('button[data-saved]');
+  if (saved) pickOrOpenSaved(Number(saved.dataset.saved));
 });
 
 $('back').addEventListener('click', goBack);
