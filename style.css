@@ -390,3 +390,9 @@ body.ld-mode .ld-item.on { background: #f1e8ff; }
 .ld-tick-btns .link { font-weight: 600; }
 .ld-unsel { padding: 8px 12px; border: 1.5px solid #fff; border-radius: 10px; background: transparent; color: #fff; font-weight: 600; }
 .ld-selbar { background: linear-gradient(100deg, #3a0ca3, #7b2ff7); border-radius: 14px 14px 0 0; }
+body.ld-mode .ghost.ld-del { border-color: var(--error); color: var(--error); }
+.ld-selbar { flex-wrap: wrap; }
+.ld-selbar { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ld-selbar #ld-selcount { align-self: center; font-weight: 600; }
+.ld-selbar button { width: 100%; padding: 10px 8px; }
+#ld-item-delete { display: none; }

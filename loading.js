@@ -265,6 +265,17 @@ $('ld-selnone').addEventListener('click', () => { ldChecked.clear(); ldRender();
 $('ld-selnone2').addEventListener('click', () => { ldChecked.clear(); ldRender(); });
 $('ld-selall').addEventListener('click', () => { ldShownItems().forEach((i) => ldChecked.add(i.id)); ldRender(); });
 $('ld-selchange').addEventListener('click', () => ldOpenSheet([...ldChecked]));
+$('ld-seldel').addEventListener('click', async () => {
+  const items = ldItems.filter((i) => ldChecked.has(i.id));
+  if (!items.length) return;
+  const names = items.slice(0, 5).map((i) => `${i.name} (${ldQtyText(i)})`).join('\n') + (items.length > 5 ? `\n… and ${items.length - 5} more` : '');
+  if (!confirm(`Delete ${items.length} item${items.length === 1 ? '' : 's'}? This cannot be undone.\n\n${names}`)) return;
+  const { error } = await db.from('loading_items').delete().in('id', items.map((i) => i.id));
+  if (error) return ($('ld-status').textContent = 'Could not delete. Check your internet and try again.');
+  ldChecked.clear();
+  await ldLoad();
+  ldRender();
+});
 document.querySelector('.ld-tabs').addEventListener('click', (e) => {
   const go = e.target.closest('[data-ld-go]')?.dataset.ldGo;
   if (go === 'add') ldOpenAdd();
@@ -466,6 +477,7 @@ $('ld-item-save').addEventListener('click', async () => {
   $('ld-item-msg').textContent = 'Saved.';
 });
 
+$('ld-item-delete2').addEventListener('click', () => $('ld-item-delete').click());
 $('ld-item-delete').addEventListener('click', async () => {
   const it = ldItems.find((i) => i.id === ldItemId);
   if (!it || !confirm(`Delete ${it.name} (${ldQtyText(it)}) for ${it.client || 'no client'}?`)) return;
