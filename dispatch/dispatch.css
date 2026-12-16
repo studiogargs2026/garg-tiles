@@ -184,3 +184,8 @@ label input, label select, label textarea { margin-top: 4px; }
 .bgroup .sub b { font-size: inherit; }
 @media (max-width: 560px) { .p-row .two { flex-direction: column; gap: 0; } }
 .p-pic { margin: 6px 0 4px; }
+.toolbar.chips { gap: 6px; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+.chip { flex: none; border: 1px solid var(--line-2); background: #fff; border-radius: 999px; padding: 5px 11px; font: inherit; font-size: .8rem; color: var(--ink); border-left: 4px solid var(--c); }
+.chip b { margin-left: 4px; }
+.chip.on { background: var(--c); color: #fff; border-color: var(--c); }
+@media (min-width: 1000px) { .toolbar.chips { flex-wrap: wrap; } }

@@ -167,7 +167,7 @@ async function load(force) {
 
 // ---------- screens ----------
 
-const VIEWS = ['v-login', 'v-room', 'v-dashboard', 'v-clients', 'v-client', 'v-orders', 'v-ready'];
+const VIEWS = ['v-login', 'v-room', 'v-dashboard', 'v-clients', 'v-client', 'v-orders', 'v-items', 'v-ready'];
 function showView(id) {
   VIEWS.forEach((v) => ($(v).hidden = v !== id));
   const inside = id !== 'v-login' && id !== 'v-room';
@@ -197,6 +197,7 @@ async function route() {
   if (page === 'client') { showView('v-client'); await load(); return renderClient(decodeURIComponent(arg || '')); }
   if (page === 'clients') { showView('v-clients'); if (arg) clientFilter = arg; await load(); return renderClients(); }
   if (page === 'ready') { showView('v-ready'); await load(); return renderReady(); }
+  if (page === 'items') { showView('v-items'); await load(); return renderItems(); }
   if (page === 'orders') { showView('v-orders'); if (arg) orderMode = arg; await load(); return renderOrders(); }
   showView('v-dashboard'); await load(); renderDashboard();
 }
@@ -227,6 +228,7 @@ function renderDashboard() {
       <div class="grow"><div class="eyebrow">Dashboard</div><h1>${esc(title)}</h1></div>
       <div class="btn-row"><button class="btn small" type="button" data-act="paste">&#10227; Update from WhatsApp</button><button class="btn small" type="button" data-act="refresh">&#8635; Refresh</button></div></div></div>
     <div class="kpis">
+      <a class="kpi" href="#/items" style="--c:#181818"><small>All items</small><b>${list.filter((i) => i.status !== 'delivered').length}</b><span>${esc(totals(list.filter((i) => i.status !== 'delivered')).text)} · see the full list</span></a>
       <a class="kpi" href="#/clients/open" style="--c:#032d60"><small>Open clients</small><b>${open.length}</b><span>${cl.filter((c) => c.closed).length} done</span></a>
       ${kpi('To order', by(['to_order']), ST.to_order.color, '#/orders/order')}
       ${kpi('At factory', by(['ordered', 'not_ready']), ST.ordered.color, '#/orders/check', `box · ${by(['not_ready']).length} not ready${late.length ? `, ${late.length} late` : ''}`)}
@@ -558,6 +560,8 @@ document.addEventListener('click', async (e) => {
   const bulk = e.target.closest('[data-bulk]');
   if (bulk) { bulk.disabled = true; if (await setStatus([...checked], bulk.dataset.bulk)) { checked.clear(); route(); } return; }
   if (e.target.closest('[data-act="bulk-load"]')) { openMany(); sheetStatus = 'loaded'; document.querySelector('#sheet [data-pick="loaded"]')?.classList.add('on'); $('s-truck').hidden = false; return; }
+  const is = e.target.closest('[data-is]');
+  if (is) { itemStatus = is.dataset.is; return renderItems(); }
   const om = e.target.closest('[data-om]');
   if (om) { orderMode = om.dataset.om; history.replaceState(null, '', `#/orders/${orderMode}`); return renderOrders(); }
   const cf = e.target.closest('[data-cf]');
@@ -590,6 +594,7 @@ document.addEventListener('click', async (e) => {
       <div class="btn-row"><button class="btn brand" type="button" data-act="save-new" style="flex:1">Add</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
   }
   if (act === 'paste') openPaste();
+  if (act === 'items-doc') makeItemsDoc(e.target.closest('[data-act]').dataset.kind);
   if (act === 'share-all') shareText(orderBlocks().map(blockText).join('\n\n────────\n\n'));
   const bi = e.target.closest('[data-b]')?.dataset.b;
   if (act === 'share-block') shareText(blockText(orderBlocks()[bi]));
@@ -883,6 +888,75 @@ async function applyPaste(btn) {
     if (!error) done++;
   }
   closeSheet(); await load(true); toast(`${done} tile${done === 1 ? '' : 's'} updated`); route();
+}
+
+
+// ---------- all items: every tile whatever its status ----------
+
+let itemQuery = '';
+let itemStatus = 'open';          // 'open' (not delivered), 'all', or a status id
+let itemBrand = '';
+let itemFirm = '';
+
+function filteredItems() {
+  const w = itemQuery.toLowerCase().split(/\s+/).filter(Boolean);
+  return shownItems().filter((i) => {
+    if (itemStatus === 'open' ? i.status === 'delivered' : itemStatus !== 'all' && i.status !== itemStatus) return false;
+    if (itemBrand && (i.brand || '') !== itemBrand) return false;
+    if (itemFirm && billTo(i) !== itemFirm) return false;
+    const t = truckOf(i.truck_id);
+    const hay = [i.name, i.brand, i.client, sizeText(i.size), sizeMm(i.size), i.finish, i.order_no, t?.truck_no, t?.transporter].join(' ').toLowerCase();
+    return w.every((x) => hay.includes(x));
+  }).sort((a, b) => STATUS.findIndex((s) => s.id === a.status) - STATUS.findIndex((s) => s.id === b.status) || (a.brand || '').localeCompare(b.brand || '') || a.name.localeCompare(b.name));
+}
+
+function renderItems(keepFocus) {
+  const base = shownItems();
+  const list = filteredItems();
+  const t = totals(list);
+  const brands = [...new Set(base.map((i) => i.brand).filter(Boolean))].sort();
+  const count = (id) => base.filter((i) => (id === 'open' ? i.status !== 'delivered' : id === 'all' ? true : i.status === id)).length;
+  $('v-items').innerHTML = `
+    <div class="card"><div class="page-h"><div class="icon-sq" style="background:#181818">&#9776;</div>
+      <div class="grow"><div class="eyebrow">All items · ${esc(roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name)}</div><h1>${list.length} item${list.length === 1 ? '' : 's'}</h1></div>
+      <div class="btn-row"><button class="btn brand" type="button" data-act="items-doc" data-kind="pdf">&#8681; PDF</button><button class="btn" type="button" data-act="items-doc" data-kind="png">Picture</button></div></div>
+      <div class="toolbar"><input id="i-q" type="search" placeholder="Search tile, client, brand, order no. or truck" value="${esc(itemQuery)}" autocomplete="off">
+        <select id="i-brand" style="width:auto"><option value="">All brands</option>${brands.map((b) => `<option${b === itemBrand ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select>
+        <select id="i-firm" style="width:auto"><option value="">Both firms</option>${Object.entries(FIRMS).map(([k, n]) => `<option value="${k}"${k === itemFirm ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
+      <div class="toolbar chips">${[['open', 'All not delivered', '#032d60'], ...STATUS.map((s) => [s.id, s.label, s.color]), ['all', 'Everything', '#444']].map(([id, l, c]) =>
+        `<button type="button" class="chip${itemStatus === id ? ' on' : ''}" data-is="${id}" style="--c:${c}">${esc(l)} <b>${count(id)}</b></button>`).join('')}</div>
+      <div class="total-bar" style="margin:0;border-radius:0"><span>Total</span><b>${esc(t.text)}</b><span class="weight">${t.kg ? `about ${weightText(t.kg)}` : ''}</span></div>
+      ${list.length ? `<table class="tbl stack nochk"><thead><tr><th>Tile</th><th>Client</th><th>Firm</th><th class="r">Qty</th><th>Status</th><th class="r">Weight</th><th class="r">Updated</th></tr></thead><tbody>
+        ${list.map((it) => `<tr class="click" data-item="${it.id}"><td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
+          <td data-l="Client">${esc(it.client || 'Our stock')} ${roomShown === 'all' ? roomBadge(it.showroom) : ''}</td>
+          <td data-l="Firm">${esc(FIRMS[billTo(it)])}</td>
+          <td class="r" data-l="Qty">${qtyText(it.qty, it.unit)}${Number(it.qty) > clientQty(it) && it.client ? `<span class="sub">client ${num(clientQty(it))}</span>` : ''}</td>
+          <td>${pill(it.status)}${itemNote(it) ? `<span class="sub">${itemNote(it)}</span>` : ''}</td>
+          <td class="r" data-l="Weight">${kgOf(it) != null ? `${it.kg_estimated ? '~' : ''}${weightText(kgOf(it))}` : '–'}</td>
+          <td class="r" data-l="Updated">${ago(it.updated_at)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">No items match.</p>'}
+    </div>`;
+  const q = $('i-q');
+  q.addEventListener('input', () => { itemQuery = q.value; const pos = q.selectionStart; renderItems(); $('i-q').focus(); $('i-q').setSelectionRange(pos, pos); });
+  $('i-brand').addEventListener('change', (e) => { itemBrand = e.target.value; renderItems(); });
+  $('i-firm').addEventListener('change', (e) => { itemFirm = e.target.value; renderItems(); });
+}
+
+async function makeItemsDoc(kind) {
+  const list = filteredItems();
+  if (!list.length) return toast('No items to put in the list');
+  toast('Making it…');
+  const t = totals(list);
+  const label = itemStatus === 'open' ? 'All not delivered' : itemStatus === 'all' ? 'Everything' : ST[itemStatus].label;
+  const pages = await drawPages({
+    room: roomShown, title: 'All items',
+    lines: [{ text: [label, itemBrand, itemFirm && FIRMS[itemFirm], itemQuery && `"${itemQuery}"`, today()].filter(Boolean).join('   ·   '), color: '#5c5c5c' },
+      { text: `${list.length} items   ·   ${t.text}${t.kg ? `   ·   about ${weightText(t.kg)}` : ''}`, bold: true, size: 28 }],
+    cols: [{ h: 'Tile', w: 400 }, { h: 'Client', w: 240 }, { h: 'Qty', w: 140, align: 'r' }, { h: 'Status', w: 320, pill: true }],
+    rows: list.map((it) => ({ cells: [[it.name, [it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · ')], [it.client || 'Our stock', FIRMS[billTo(it)]], qtyText(it.qty, it.unit),
+      [ST[it.status].label, itemNote(it).replace(/<[^>]+>/g, '')]], color: ST[it.status].color })),
+    foot: `DispatchDesk by Garg · ${today()}`,
+  });
+  await deliver(pages, `All-items-${fileName(today())}`, kind);
 }
 
 // ---------- ready to load, brand-wise ----------
