@@ -148,6 +148,22 @@ function shownItems() { return items.filter((i) => roomShown === 'all' || i.show
 
 function roomsShown() { return roomShown === 'all' ? Object.keys(ROOMS) : [roomShown]; }
 
+// "NEXONA", "Nexona " and "nexona" are one brand (hand-added products have the brand typed in):
+// every item gets one spelling, the one used most (catalog spelling wins a tie over ALL CAPS)
+function sameBrands(list) {
+  const key = (b) => (b || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const names = new Map();
+  for (const it of list) {
+    const k = key(it.brand);
+    if (!k) continue;
+    const b = it.brand.trim().replace(/\s+/g, ' ');
+    const m = names.get(k) || names.set(k, new Map()).get(k);
+    m.set(b, (m.get(b) || 0) + 1);
+  }
+  const pick = new Map([...names].map(([k, m]) => [k, [...m].sort((x, y) => y[1] - x[1] || (x[0] === x[0].toUpperCase()) - (y[0] === y[0].toUpperCase()))[0][0]]));
+  for (const it of list) if (key(it.brand)) it.brand = pick.get(key(it.brand));
+}
+
 async function load(force) {
   if (!force && Date.now() - loadedAt < 15000) return true;
   $('loading').hidden = false;
@@ -161,6 +177,7 @@ async function load(force) {
   $('loading').hidden = true;
   if (o.error || i.error) { toast('Could not load. Check your internet.'); return false; }
   orders = o.data || []; items = i.data || []; trucks = t.data || [];
+  sameBrands(items);
   loadedAt = Date.now();
   return true;
 }
