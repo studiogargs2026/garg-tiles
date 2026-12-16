@@ -411,3 +411,6 @@ body.ld-mode .ghost.ld-del { border-color: var(--error); color: var(--error); }
 .error-text { color: var(--error); }
 .ds-open { display: block; text-align: center; text-decoration: none; margin-top: 8px; }
 .ds-back { display: block; width: 100%; margin-top: 12px; }
+.ds-chg { background: #fff6e0; border-radius: 8px; padding: 6px 10px; margin: 4px 0 0; font-weight: 600; }
+.ds-gone { border-color: var(--error); }
+.ds-gone p { margin: 4px 0; }

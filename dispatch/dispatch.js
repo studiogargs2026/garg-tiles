@@ -99,8 +99,19 @@ function truckOf(id) { return trucks.find((t) => t.id === id); }
 function itemNote(it) {
   const t = truckOf(it.truck_id);
   return [it.order_no && `Order ${esc(it.order_no)}`, it.status === 'not_ready' && it.ready_by && `Ready by ${day(it.ready_by)}`,
-    it.status === 'loaded' && t && `Truck ${esc(t.truck_no)}${t.eta ? `, arrives ${day(t.eta)}` : ''}`].filter(Boolean).join(' · ');
+    it.status === 'loaded' && t && truckText(t, true), billTo(it) !== firmOf(it.showroom) && `Billed to ${esc(FIRMS[billTo(it)])}`].filter(Boolean).join(' · ');
 }
+// truck no. · transporter · driver phone (a tap to call on the phone)
+function truckText(t, links) {
+  return [`Truck ${esc(t.truck_no)}`, t.transporter && esc(t.transporter),
+    t.driver_phone && (links ? `driver <a href="tel:${esc(t.driver_phone)}">${esc(t.driver_phone)}</a>` : `driver ${esc(t.driver_phone)}`),
+    t.eta && !t.arrived && `arrives ${day(t.eta)}`].filter(Boolean).join(' · ');
+}
+// the firm the factory bills. Only two firms buy: KP Enterprises and Garg & Sons; Garg's Studio's
+// orders are billed under Garg & Sons (Kirti 2026-12-16). Set on the tile, else from its showroom.
+const FIRMS = { kp: 'KP Enterprises', gsn: 'Garg & Sons' };
+function firmOf(room) { return room === 'kp' ? 'kp' : 'gsn'; }
+function billTo(it) { return FIRMS[it.bill_to] ? it.bill_to : firmOf(it.showroom); }
 
 // ---------- clients: one per approved quotation; older Loading items are grouped by client name ----------
 
@@ -145,7 +156,7 @@ async function load(force) {
   const [o, i, t] = await Promise.all([
     db.from('dispatch_orders').select('*').in('showroom', rooms).or(`status.eq.open,updated_at.gt.${since}`).order('approved_at', { ascending: false }).limit(1000),
     db.from('loading_items').select('*').in('showroom', rooms).or(`status.neq.delivered,updated_at.gt.${since}`).order('created_at').limit(5000),
-    db.from('loading_trucks').select('id, truck_no, transporter, eta, arrived, loaded_on').in('showroom', rooms).order('created_at', { ascending: false }).limit(300),
+    db.from('loading_trucks').select('id, showroom, truck_no, transporter, driver_phone, eta, arrived, loaded_on').in('showroom', rooms).order('created_at', { ascending: false }).limit(300),
   ]);
   $('loading').hidden = true;
   if (o.error || i.error) { toast('Could not load. Check your internet.'); return false; }
@@ -156,7 +167,7 @@ async function load(force) {
 
 // ---------- screens ----------
 
-const VIEWS = ['v-login', 'v-room', 'v-dashboard', 'v-clients', 'v-client', 'v-ready'];
+const VIEWS = ['v-login', 'v-room', 'v-dashboard', 'v-clients', 'v-client', 'v-orders', 'v-ready'];
 function showView(id) {
   VIEWS.forEach((v) => ($(v).hidden = v !== id));
   const inside = id !== 'v-login' && id !== 'v-room';
@@ -186,6 +197,7 @@ async function route() {
   if (page === 'client') { showView('v-client'); await load(); return renderClient(decodeURIComponent(arg || '')); }
   if (page === 'clients') { showView('v-clients'); if (arg) clientFilter = arg; await load(); return renderClients(); }
   if (page === 'ready') { showView('v-ready'); await load(); return renderReady(); }
+  if (page === 'orders') { showView('v-orders'); if (arg) orderMode = arg; await load(); return renderOrders(); }
   showView('v-dashboard'); await load(); renderDashboard();
 }
 window.addEventListener('hashchange', () => { checked.clear(); closeSheet(); route(); });
@@ -213,11 +225,11 @@ function renderDashboard() {
   $('v-dashboard').innerHTML = `
     <div class="card"><div class="page-h"><div class="icon-sq" style="background:#0176d3">&#9638;</div>
       <div class="grow"><div class="eyebrow">Dashboard</div><h1>${esc(title)}</h1></div>
-      <button class="btn small" type="button" data-act="refresh">&#8635; Refresh</button></div></div>
+      <div class="btn-row"><button class="btn small" type="button" data-act="paste">&#10227; Paste WhatsApp update</button><button class="btn small" type="button" data-act="refresh">&#8635; Refresh</button></div></div></div>
     <div class="kpis">
       <a class="kpi" href="#/clients/open" style="--c:#032d60"><small>Open clients</small><b>${open.length}</b><span>${cl.filter((c) => c.closed).length} done</span></a>
-      ${kpi('To order', by(['to_order']), ST.to_order.color, '#/clients/toorder')}
-      ${kpi('At factory', by(['ordered', 'not_ready']), ST.ordered.color, '#/clients/factory', `box · ${by(['not_ready']).length} not ready${late.length ? `, ${late.length} late` : ''}`)}
+      ${kpi('To order', by(['to_order']), ST.to_order.color, '#/orders/order')}
+      ${kpi('At factory', by(['ordered', 'not_ready']), ST.ordered.color, '#/orders/check', `box · ${by(['not_ready']).length} not ready${late.length ? `, ${late.length} late` : ''}`)}
       ${kpi('Ready to load', readyIts, ST.ready.color, '#/ready', `box · ${rt.kg ? weightText(rt.kg) : 'no weight'}`)}
       ${kpi('On the way', by(['loaded']), ST.loaded.color, '#/clients/way')}
       ${kpi('In our godown', by(['received', 'in_stock']), ST.in_stock.color, '#/clients/deliver', 'box waiting for delivery')}
@@ -329,7 +341,8 @@ function renderClient(key) {
       <div class="path">${STAGES.map((s, k) => `<div class="${counts[k] ? (k >= 4 ? 'done' : 'has') : ''}"><b>${counts[k]}</b>${esc(s.label)}</div>`).join('')}</div>
     </div>
     <div class="card">
-      <div class="card-h"><div class="grow"><h2>Tiles</h2><span class="sub">Tick tiles to change many at once. Tap a tile to change its status or factory order.</span></div></div>
+      <div class="card-h"><div class="grow"><h2>Tiles</h2><span class="sub">Tick tiles to change many at once. Tap a tile to change its status or factory order.</span></div>
+        <button class="btn small" type="button" data-act="add-tile">+ Add tile</button></div>
       ${all ? `<table class="tbl stack"><thead><tr><th class="chk"><input type="checkbox" data-act="check-all" aria-label="Select all"></th><th>Tile</th><th class="r">Client needs</th><th class="r">Factory order</th><th>Status</th><th class="r">Weight</th></tr></thead><tbody>
         ${c.items.map((it) => {
           const cq = clientQty(it); const extra = Number(it.qty) - cq; const w = kgOf(it);
@@ -353,6 +366,7 @@ function renderBulk() {
   b.hidden = !checked.size;
   b.innerHTML = `<b>${checked.size} selected</b>
     ${['in_stock', 'to_order', 'ordered', 'ready', 'delivered'].map((s) => `<button class="btn small" type="button" data-bulk="${s}">${esc(ST[s].label)}</button>`).join('')}
+    <button class="btn small" type="button" data-act="bulk-load">On a truck…</button>
     <button class="btn small" type="button" data-act="bulk-more">More…</button>
     <button class="btn small" type="button" data-act="uncheck">Clear</button>`;
 }
@@ -378,9 +392,36 @@ async function setStatus(ids, status, extra = {}) {
 function openSheet(html) { $('sheet').innerHTML = html; $('sheet').hidden = false; $('sheet-bg').hidden = false; }
 function closeSheet() { $('sheet').hidden = true; $('sheet-bg').hidden = true; }
 $('sheet-bg').addEventListener('click', closeSheet);
+$('sheet').addEventListener('change', (e) => { if (e.target.id === 's-tsel') $('s-tnew').hidden = e.target.value !== 'new'; });
 
 let sheetIds = [];
 let sheetStatus = null;
+// truck picker shown when the status is "On the way (loaded)"
+function truckFields(cur) {
+  const open = trucks.filter((t) => !t.arrived);
+  return `<div id="s-truck" class="sec"${sheetStatus === 'loaded' ? '' : ' hidden'}><h3>Truck</h3>
+    <label>Which truck<select id="s-tsel">${open.map((t) => `<option value="${t.id}"${t.id === cur ? ' selected' : ''}>${esc(t.truck_no)}${t.transporter ? ` · ${esc(t.transporter)}` : ''}${t.loaded_on ? ` · ${day(t.loaded_on)}` : ''}</option>`).join('')}
+      <option value="new"${open.length && cur !== 'new' ? '' : ' selected'}>+ New truck</option></select></label>
+    <div id="s-tnew"${open.length ? ' hidden' : ''}>
+      <div class="two"><label>Truck number<input id="s-tno" placeholder="e.g. RJ19GF9940" style="text-transform:uppercase" autocomplete="off"></label>
+        <label>Transporter name<input id="s-ttr" placeholder="e.g. Manoj Cargo" autocomplete="off"></label></div>
+      <div class="two"><label>Driver phone<input id="s-tph" type="tel" inputmode="tel" autocomplete="off"></label>
+        <label>Loaded on<input id="s-tlo" type="date" value="${new Date().toISOString().slice(0, 10)}"></label></div>
+      <label>Expected to reach us<input id="s-teta" type="date"></label>
+    </div></div>`;
+}
+// the truck chosen or typed in the sheet; a new one is saved first. null = not loaded, false = something missing
+async function sheetTruck(room) {
+  if (sheetStatus !== 'loaded') return null;
+  const pick = $('s-tsel').value;
+  if (pick !== 'new') return Number(pick);
+  const no = $('s-tno').value.trim().toUpperCase();
+  if (!no) { toast('Type the truck number'); return false; }
+  const { data, error } = await db.from('loading_trucks').insert({ showroom: room, truck_no: no, transporter: $('s-ttr').value.trim() || null,
+    driver_phone: $('s-tph').value.trim() || null, loaded_on: $('s-tlo').value || null, eta: $('s-teta').value || null }).select('id').single();
+  if (error) { toast('Could not save the truck. Check your internet.'); return false; }
+  return data.id;
+}
 function statusPicker(cur) {
   return `<div class="st-pick">${STATUS.map((s) => `<button type="button" data-pick="${s.id}" style="--c:${s.color}" class="${s.id === cur ? 'on' : ''}"><i></i>${esc(s.label)}</button>`).join('')}</div>`;
 }
@@ -392,24 +433,29 @@ function openItem(id) {
   const hist = (it.log || []).slice(-6).reverse();
   openSheet(`<h2>${esc(it.name)}</h2><p class="muted" style="margin:0">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</p>
     <div class="sec"><h3>Status</h3>${statusPicker(it.status)}</div>
+    ${truckFields(it.truck_id)}
     <div class="sec">
       <div class="two"><label>Client needs (${UNIT[it.unit]})<input id="s-cq" type="number" inputmode="decimal" value="${clientQty(it)}"></label>
         <label>Factory order (${UNIT[it.unit]})<input id="s-qty" type="number" inputmode="decimal" value="${num(it.qty).replace(/,/g, '')}"></label></div>
       <p class="muted" style="margin:-4px 0 10px;font-size:.8rem">Order more than the client needs to keep the rest in our stock. Example: client 10, factory order 30.</p>
       <div class="two"><label>Factory order no.<input id="s-ono" value="${esc(it.order_no || '')}" placeholder="e.g. SO/1296"></label>
         <label id="s-rb-wrap"${it.status === 'not_ready' ? '' : ' hidden'}>Ready by<input id="s-rb" type="date" value="${esc(it.ready_by || '')}"></label></div>
+      <label>Order under (the firm the factory bills)<select id="s-bill">${Object.entries(FIRMS).map(([k, n]) => `<option value="${k}"${k === billTo(it) ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
       <div class="two"><label>Brand<input id="s-brand" value="${esc(it.brand || '')}"></label>
         <label>Weight of 1 box, kg<input id="s-kg" type="number" inputmode="decimal" value="${it.kg_per_box ?? ''}"></label></div>
       <label>Note<textarea id="s-note" rows="2">${esc(it.note || '')}</textarea></label>
     </div>
     <div class="btn-row"><button class="btn brand" type="button" data-act="save-item" style="flex:1">Save</button><button class="btn" type="button" data-act="close">Cancel</button></div>
+    ${it.client ? `<div class="sec"><button class="btn small danger" type="button" data-act="remove-item">Client does not want this tile any more</button>
+      <p class="muted" style="font-size:.8rem">Not ordered yet: it is removed. Already ordered: it stays as our stock.</p></div>` : ''}
     ${hist.length ? `<div class="sec"><h3>History</h3><ul class="hist">${hist.map((h) => `<li>${day(h.at)} · ${esc(ST[h.status]?.label || h.status)}${h.by ? ` · ${esc(h.by)}` : ''}</li>`).join('')}</ul></div>` : ''}`);
 }
 
 function openMany() {
   sheetIds = [...checked]; sheetStatus = null;
-  openSheet(`<h2>Change ${sheetIds.length} tiles</h2>
+  openSheet(`<h2>Change ${sheetIds.length} tile${sheetIds.length > 1 ? 's' : ''}</h2>
     <div class="sec"><h3>New status</h3>${statusPicker(null)}</div>
+    ${truckFields(null)}
     <div class="sec"><div class="two"><label>Factory order no. (optional)<input id="s-ono"></label>
       <label id="s-rb-wrap" hidden>Ready by<input id="s-rb" type="date"></label></div></div>
     <div class="btn-row"><button class="btn brand" type="button" data-act="save-many" style="flex:1">Save</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
@@ -421,6 +467,7 @@ $('sheet').addEventListener('click', async (e) => {
     sheetStatus = p.dataset.pick;
     document.querySelectorAll('#sheet [data-pick]').forEach((b) => b.classList.toggle('on', b === p));
     $('s-rb-wrap').hidden = sheetStatus !== 'not_ready';
+    if ($('s-truck')) $('s-truck').hidden = sheetStatus !== 'loaded';
     return;
   }
   const act = e.target.closest('[data-act]')?.dataset.act;
@@ -434,18 +481,58 @@ $('sheet').addEventListener('click', async (e) => {
       brand: $('s-brand').value.trim() || it.brand, kg_per_box: Number($('s-kg').value) > 0 ? Number($('s-kg').value) : it.kg_per_box };
     if (Number($('s-kg').value) > 0 && Number($('s-kg').value) !== Number(it.kg_per_box)) patch.kg_estimated = false;
     if (cq > qty) return toast('The factory order cannot be less than what the client needs');
+    patch.bill_to = $('s-bill').value === firmOf(it.showroom) ? null : $('s-bill').value;
     if (!['loaded', 'received', 'delivered'].includes(sheetStatus)) patch.truck_id = null;
+    const truck = await sheetTruck(it.showroom);
+    if (truck === false) return;
+    if (truck) patch.truck_id = truck;
     e.target.disabled = true;
     const { error } = await db.from('loading_items').update(patch).eq('id', it.id);
     e.target.disabled = false;
     if (error) return toast('Could not save. Check your internet.');
     closeSheet(); await load(true); toast('Saved'); route();
   }
+  if (act === 'save-new') {
+    const c = findClient($('v-client').dataset.key);
+    const v = (id) => $(id).value.trim();
+    const cq = Number(v('n-cq')), q = Number(v('n-qty')) || cq;
+    if (!v('n-name') || !v('n-brand') || !(cq > 0) || !(Number(v('n-kg')) > 0)) return toast('Fill the name, brand, boxes and weight of 1 box');
+    if (q < cq) return toast('The factory order cannot be less than what the client needs');
+    e.target.disabled = true;
+    const { error } = await db.from('loading_items').insert({ showroom: c.room, client: c.name, dispatch_id: c.order?.id || null, brand: v('n-brand'), name: v('n-name'),
+      size: v('n-size') || null, finish: v('n-fin') || null, qty: q, client_qty: cq, unit: 'box', kg_per_box: Number(v('n-kg')), status: 'to_order',
+      bill_to: $('n-bill').value === firmOf(c.room) ? null : $('n-bill').value, note: 'Added after the quotation' });
+    e.target.disabled = false;
+    if (error) return toast('Could not save. Check your internet.');
+    closeSheet(); await load(true); toast('Tile added'); route();
+    return;
+  }
+  if (act === 'read-paste') return readPaste();
+  if (act === 'apply-paste') return applyPaste(e.target);
+  if (act === 'save-placed') {
+    const extra = $('s-ono').value.trim() ? { order_no: $('s-ono').value.trim().toUpperCase() } : {};
+    e.target.disabled = true;
+    if (await setStatus(sheetIds, 'ordered', extra)) { closeSheet(); route(); }
+    return;
+  }
+  if (act === 'remove-item') {
+    const it = items.find((i) => i.id === sheetIds[0]);
+    const extra = Number(it.qty) - clientQty(it);
+    const when = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+    const res = it.status === 'to_order' && extra <= 0 ? await db.from('loading_items').delete().eq('id', it.id)
+      : await db.from('loading_items').update({ client_qty: 0, note: [it.note, `Client took this off on ${when}; now our stock`].filter(Boolean).join(' · ') }).eq('id', it.id);
+    if (res.error) return toast('Could not save. Check your internet.');
+    closeSheet(); await load(true); toast(it.status === 'to_order' && extra <= 0 ? 'Removed' : 'Kept as our stock'); route();
+  }
   if (act === 'save-many') {
     if (!sheetStatus) return toast('Pick a status');
     const extra = {};
     if ($('s-ono').value.trim()) extra.order_no = $('s-ono').value.trim();
     if (sheetStatus === 'not_ready') extra.ready_by = $('s-rb').value || null;
+    const first = items.find((i) => i.id === sheetIds[0]);
+    const truck = await sheetTruck(first?.showroom || myRoom);
+    if (truck === false) return;
+    if (truck) extra.truck_id = truck;
     e.target.disabled = true;
     const ok = await setStatus(sheetIds, sheetStatus, extra);
     e.target.disabled = false;
@@ -470,6 +557,9 @@ document.addEventListener('click', async (e) => {
   if (row && !e.target.closest('td.chk')) return openItem(Number(row.dataset.item));
   const bulk = e.target.closest('[data-bulk]');
   if (bulk) { bulk.disabled = true; if (await setStatus([...checked], bulk.dataset.bulk)) { checked.clear(); route(); } return; }
+  if (e.target.closest('[data-act="bulk-load"]')) { openMany(); sheetStatus = 'loaded'; document.querySelector('#sheet [data-pick="loaded"]')?.classList.add('on'); $('s-truck').hidden = false; return; }
+  const om = e.target.closest('[data-om]');
+  if (om) { orderMode = om.dataset.om; history.replaceState(null, '', `#/orders/${orderMode}`); return renderOrders(); }
   const cf = e.target.closest('[data-cf]');
   if (cf) { clientFilter = cf.dataset.cf; history.replaceState(null, '', `#/clients/${clientFilter}`); return renderClients(); }
   const act = e.target.closest('[data-act]')?.dataset.act;
@@ -489,9 +579,247 @@ document.addEventListener('click', async (e) => {
     await load(true); renderClient(c.key); toast(c.order.status === 'done' ? 'Opened again' : 'Client marked done');
   }
   if (act === 'status-doc') openStatusDoc();
+  if (act === 'add-tile') {
+    const c = findClient($('v-client').dataset.key);
+    openSheet(`<h2>Add a tile for ${esc(c.name)}</h2><p class="muted">For a tile the client added after the quotation. You can also change the quotation in SalesDesk and tap "Send changes to DispatchDesk".</p>
+      <label>Tile name<input id="n-name" autocomplete="off"></label>
+      <div class="two"><label>Brand<input id="n-brand" autocomplete="off"></label><label>Size<input id="n-size" placeholder="e.g. 600x1200 mm" autocomplete="off"></label></div>
+      <div class="two"><label>Finish<input id="n-fin" placeholder="e.g. Glossy" autocomplete="off"></label><label>Weight of 1 box, kg<input id="n-kg" type="number" inputmode="decimal"></label></div>
+      <div class="two"><label>Client needs (box)<input id="n-cq" type="number" inputmode="decimal"></label><label>Factory order (box)<input id="n-qty" type="number" inputmode="decimal" placeholder="same"></label></div>
+      <label>Order under<select id="n-bill">${Object.entries(FIRMS).map(([k, n]) => `<option value="${k}"${k === firmOf(c.room) ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+      <div class="btn-row"><button class="btn brand" type="button" data-act="save-new" style="flex:1">Add</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+  }
+  if (act === 'paste') openPaste();
+  if (act === 'share-all') shareText(orderBlocks().map(blockText).join('\n\n────────\n\n'));
+  const bi = e.target.closest('[data-b]')?.dataset.b;
+  if (act === 'share-block') shareText(blockText(orderBlocks()[bi]));
+  if (act === 'pic-block') blockPicture(orderBlocks()[bi]);
+  if (act === 'placed-block') openPlaced(bi);
+  if (act === 'ready-block') { const b = orderBlocks()[bi]; if (await setStatus(b.items.map((i) => i.id), 'ready')) route(); }
   if (act === 'ready-doc') makeReadyDoc(e.target.closest('[data-act]').dataset.kind);
   if (act === 'make-status') makeStatusDoc(e.target.closest('[data-act]').dataset.kind);
 });
+
+// ---------- orders: brand-wise lists per billing firm, to order and to check ----------
+
+let orderMode = 'order';          // 'order' = still to order, 'check' = ordered, ask the factory
+const ORDER_MODES = { order: { ids: ['to_order'], label: 'To order' }, check: { ids: ['ordered', 'not_ready'], label: 'To check with factory' } };
+
+// sizes as the factory writes them: small side first, in mm
+function sizeMm(s) {
+  const t = (s || '').toLowerCase();
+  const m = /([\d.]+)\s*[x*×]\s*([\d.]+)/.exec(t);
+  if (!m) return s || '';
+  let [a, b] = [Number(m[1]), Number(m[2])];
+  const big = Math.max(a, b);
+  const k = /cm/.test(t) ? 10 : /mm/.test(t) || big >= 100 ? 1 : big <= 10 && !/"|inch/.test(t) ? 300 : 25;
+  [a, b] = [a * k, b * k].map((v) => Math.round(v)).sort((x, y) => x - y);
+  return `${a}x${b} mm`;
+}
+// one line per tile for the factory: same tile, size and finish added up, no client names
+function factoryLines(its) {
+  const m = new Map();
+  for (const it of its) {
+    const k = [it.name.trim().toLowerCase(), sizeMm(it.size), (it.finish || '').toLowerCase(), it.unit].join('|');
+    if (!m.has(k)) m.set(k, { name: it.name.trim(), size: sizeMm(it.size), finish: it.finish || '', unit: it.unit, qty: 0, kg: 0, orders: new Set(), items: [] });
+    const l = m.get(k);
+    l.qty += Number(it.qty) || 0; l.kg += kgOf(it) || 0; l.items.push(it);
+    if (it.order_no) l.orders.add(it.order_no);
+  }
+  return [...m.values()];
+}
+function orderBlocks() {
+  const its = shownItems().filter((i) => ORDER_MODES[orderMode].ids.includes(i.status));
+  const blocks = [];
+  for (const firm of Object.keys(FIRMS)) {
+    for (const [brand, list] of groupBy(its.filter((i) => billTo(i) === firm), (i) => i.brand || 'No brand')) blocks.push({ firm, brand, items: list, lines: factoryLines(list) });
+  }
+  return blocks;
+}
+function blockText(b) {
+  const t = totals(b.items);
+  const head = orderMode === 'order' ? `*ORDER: ${b.brand}*` : `*PLEASE CHECK STATUS: ${b.brand}*`;
+  return [head, `Bill to: *${FIRMS[b.firm]}*`, `Date: ${today()}`, '',
+    ...b.lines.map((l, i) => `${i + 1}. ${l.name}  ${[l.size, l.finish].filter(Boolean).join(' ')}  -  ${qtyText(l.qty, l.unit)}${orderMode === 'check' && l.orders.size ? `  (order ${[...l.orders].join(', ')})` : ''}`),
+    '', `Total: ${t.text}${t.kg ? ` (about ${weightText(t.kg)})` : ''}`,
+    orderMode === 'check' ? 'Please reply for each tile: ready, or not ready with the date.' : ''].filter((x, i, a) => x !== '' || a[i - 1] !== '').join('\n').trim();
+}
+function shareText(text) {
+  if (navigator.share && /Android|iPhone|iPad/i.test(navigator.userAgent)) return navigator.share({ text }).catch(() => {});
+  window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+}
+
+function renderOrders() {
+  const blocks = orderBlocks();
+  const all = totals(blocks.flatMap((b) => b.items));
+  $('v-orders').innerHTML = `
+    <div class="card"><div class="page-h"><div class="icon-sq" style="background:#5a1ba9">&#9998;</div>
+      <div class="grow"><div class="eyebrow">Orders · ${esc(roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name)}</div><h1>${esc(ORDER_MODES[orderMode].label)}</h1></div>
+      <div class="btn-row"><button class="btn brand" type="button" data-act="paste">&#10227; Paste team's WhatsApp update</button></div></div>
+      <div class="toolbar"><div class="seg">${Object.entries(ORDER_MODES).map(([k, m]) => `<button type="button" data-om="${k}" class="${k === orderMode ? 'on' : ''}">${esc(m.label)} (${new Set(shownItems().filter((i) => m.ids.includes(i.status)).map((i) => `${billTo(i)}|${i.brand}`)).size})</button>`).join('')}</div>
+        ${blocks.length ? `<button class="btn small" type="button" data-act="share-all">Send all to WhatsApp group</button>` : ''}</div>
+      <p class="muted" style="margin:10px 16px">${orderMode === 'order' ? 'One list for each brand and billing firm, with no client names. Send it to your team group or the factory, then tap "Order placed".'
+        : 'Tiles ordered but not marked ready. Send the list to ask the factory, then paste the reply to update them.'}</p></div>
+    ${blocks.length ? `<div class="total-bar"><span>Total</span><b>${esc(all.text)}</b><span class="weight">${all.kg ? `about ${weightText(all.kg)}` : ''}</span><span class="muted">${blocks.length} list${blocks.length > 1 ? 's' : ''}</span></div>` : ''}
+    ${blocks.length ? blocks.map((b, bi) => { const t = totals(b.items); return `<div class="card bgroup">
+      <div class="card-h"><div class="grow"><b>${esc(b.brand)}</b><span class="sub">Bill to <b>${esc(FIRMS[b.firm])}</b> · ${b.lines.length} tile${b.lines.length > 1 ? 's' : ''}</span></div><span>${esc(t.text)}</span><span class="weight">${t.kg ? weightText(t.kg) : ''}</span></div>
+      <table class="tbl stack nochk"><thead><tr><th>Tile</th><th>For</th><th class="r">Qty</th>${orderMode === 'check' ? '<th>Status</th>' : ''}</tr></thead><tbody>
+      ${b.lines.map((l) => `<tr${l.items.length === 1 ? ` class="click" data-item="${l.items[0].id}"` : ''}><td><b>${esc(l.name)}</b><span class="sub">${esc([l.size, l.finish].filter(Boolean).join(' · '))}</span></td>
+        <td data-l="For">${esc([...new Set(l.items.map((i) => i.client || 'Our stock'))].join(', '))}</td><td class="r" data-l="Qty">${qtyText(l.qty, l.unit)}</td>
+        ${orderMode === 'check' ? `<td>${[...new Set(l.items.map((i) => i.status))].map((st) => pill(st)).join(' ')}${l.orders.size ? `<span class="sub">Order ${esc([...l.orders].join(', '))}</span>` : ''}</td>` : ''}</tr>`).join('')}
+      </tbody></table>
+      <div class="card-b btn-row"><button class="btn small brand" type="button" data-act="share-block" data-b="${bi}">WhatsApp</button>
+        <button class="btn small" type="button" data-act="pic-block" data-b="${bi}">Picture</button>
+        ${orderMode === 'order' ? `<button class="btn small" type="button" data-act="placed-block" data-b="${bi}">&#10003; Order placed</button>`
+          : `<button class="btn small" type="button" data-act="ready-block" data-b="${bi}">&#10003; All ready</button>`}</div></div>`; }).join('')
+      : `<div class="card"><p class="empty">${orderMode === 'order' ? 'Nothing left to order.' : 'Nothing waiting at the factories.'}</p></div>`}`;
+}
+
+async function blockPicture(b) {
+  toast('Making it…');
+  const t = totals(b.items);
+  const pages = await drawPages({
+    room: b.firm, title: `${orderMode === 'order' ? 'Order' : 'Status check'}: ${b.brand}`,
+    lines: [{ text: `Bill to: ${FIRMS[b.firm]}`, bold: true, size: 28 }, { text: `${today()}   ·   Total ${t.text}${t.kg ? `   ·   about ${weightText(t.kg)}` : ''}`, color: '#5c5c5c' }],
+    cols: [{ h: 'No.', w: 70 }, { h: 'Tile', w: 560 }, { h: 'Size', w: 260 }, { h: 'Qty', w: 210, align: 'r' }],
+    rows: b.lines.map((l, i) => ({ cells: [String(i + 1), [l.name, l.finish], l.size, qtyText(l.qty, l.unit)] })),
+    foot: `${FIRMS[b.firm]} · ${today()}`,
+  });
+  await deliver(pages, fileName(`${b.brand}-${FIRMS[b.firm]}-${orderMode === 'order' ? 'order' : 'check'}-${today()}`), 'png');
+}
+
+function openPlaced(bi) {
+  const b = orderBlocks()[bi];
+  sheetIds = b.items.map((i) => i.id);
+  openSheet(`<h2>Order placed: ${esc(b.brand)}</h2><p class="muted">${b.lines.length} tile${b.lines.length > 1 ? 's' : ''}, bill to ${esc(FIRMS[b.firm])}.</p>
+    <label>Factory order no. (optional)<input id="s-ono" placeholder="e.g. SOP05151"></label>
+    <div class="btn-row"><button class="btn brand" type="button" data-act="save-placed" style="flex:1">Mark order placed</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+}
+
+// ---------- reading the team's WhatsApp message ----------
+
+const WORD_FIX = { gloss: 'glossy', matt: 'matt', mat: 'matt' };
+function words(s) { return (s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w.length > 1 || /\d/.test(w)).map((w) => WORD_FIX[w] || w); }
+// status said on a line ("ready", "not ready by 20 Dec", "loaded", "order placed SOP123")
+function lineStatus(text) {
+  const t = text.toLowerCase();
+  if (/not\s*ready|n\.?\s*r\b|under\s*production|in\s*production|pending|not\s*available|na\b|nahi|nhi|baki/.test(t)) return 'not_ready';
+  if (/loaded|dispatch|lod(e|ed)|gaadi|truck/.test(t)) return 'loaded';
+  if (/ready|rdy|done|available|taiyar|tayar|✅|ok\b/.test(t)) return 'ready';
+  if (/order\s*(placed|done|booked)|ordered|booked|placed/.test(t)) return 'ordered';
+  return null;
+}
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+function lineDate(text) {
+  const t = text.toLowerCase();
+  let m = /(\d{1,2})\s*(?:st|nd|rd|th)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/.exec(t);
+  let d, mo;
+  if (m) { d = Number(m[1]); mo = MONTHS.indexOf(m[2]); }
+  else if ((m = /\b(\d{1,2})[./-](\d{1,2})(?:[./-]\d{2,4})?\b/.exec(t))) { d = Number(m[1]); mo = Number(m[2]) - 1; }
+  if (d == null || mo < 0 || mo > 11 || d < 1 || d > 31) return null;
+  const now = new Date(); let y = now.getFullYear();
+  if (mo < now.getMonth() - 6) y++;
+  return `${y}-${String(mo + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+function lineQty(text, name) {
+  const nameNums = new Set(name.match(/\d+/g) || []);
+  const t = text.toLowerCase()
+    .replace(/\d+(?:\.\d+)?\s*[x*×]\s*\d+(?:\.\d+)?\s*(mm|cm)?/g, ' ')                       // sizes
+    .replace(/\b\d{1,2}[./-]\d{1,2}(?:[./-]\d{2,4})?\b/g, ' ')                                   // dates 20/12
+    .replace(/\d{1,2}\s*(st|nd|rd|th)?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*/g, ' ')
+    .replace(/\b(so|sop|do)[\s/-]*\d[\w/-]*/g, ' ')                                             // order numbers
+    .replace(/\d+\s*mm\b/g, ' ');
+  const all = [...t.matchAll(/(\d+(?:\.\d+)?)\s*(box(?:es)?|bx|ctn|cartons?)?/g)].filter((x) => !nameNums.has(x[1]));
+  const pick = all.find((x) => x[2]) || all[all.length - 1];
+  return pick && Number(pick[1]) > 0 ? Number(pick[1]) : null;
+}
+// the open tiles a line most likely means; brand from the line or from a heading line above it
+function matchLine(text, brandHint, pool) {
+  const w = new Set(words(text));
+  let best = [];
+  for (const it of pool) {
+    const nw = words(it.name);
+    if (!nw.length) continue;
+    const hit = nw.filter((x) => w.has(x) || [...w].some((y) => y.length > 3 && (y.startsWith(x) || x.startsWith(y)))).length;
+    if (!hit) continue;
+    let score = hit / nw.length;
+    const bw = words(it.brand);
+    if (bw.some((x) => w.has(x))) score += 0.3; else if (brandHint && bw.includes(brandHint)) score += 0.15;
+    if (sizeMm(it.size) && words(sizeMm(it.size).replace(' mm', '')).some((x) => w.has(x))) score += 0.1;
+    best.push({ it, score });
+  }
+  return best.filter((b) => b.score >= 0.5).sort((a, b) => b.score - a.score).slice(0, 6);
+}
+
+let pasteRows = [];
+function openPaste() {
+  openSheet(`<h2>Paste the team's update</h2>
+    <p class="muted">In the WhatsApp group, press and hold the message, tap Copy, then paste it here. The app finds each tile and shows what will change.</p>
+    <textarea id="p-text" rows="8" placeholder="e.g.&#10;Itaca ready: Calacatta Gold 30 box, Statuario Venato 40 box&#10;Inlay 5068 not ready, by 20 Dec"></textarea>
+    <div class="btn-row" style="margin-top:8px"><button class="btn brand" type="button" data-act="read-paste" style="flex:1">Read the message</button><button class="btn" type="button" data-act="close">Cancel</button></div>
+    <div id="p-out"></div>`);
+}
+function readPaste() {
+  const pool = shownItems().filter((i) => !['delivered', 'received', 'in_stock'].includes(i.status));
+  const brands = [...new Set(pool.map((i) => words(i.brand)[0]).filter(Boolean))];
+  let brandHint = null, statusHint = null;
+  pasteRows = [];
+  for (const raw of $('p-text').value.split(/\n+/)) {
+    const line = raw.replace(/^\[[^\]]*\]\s*[^:]*:\s*/, '').trim();     // drop "[10:32, 16/12] Name:" when copied with the header
+    if (!line) continue;
+    const w = words(line);
+    const b = brands.find((x) => w.includes(x));
+    const st = lineStatus(line);
+    const found = matchLine(line, b || brandHint, pool);
+    if (!found.length) { if (b) brandHint = b; if (st) statusHint = st; continue; }   // a heading such as "ITACA READY LIST"
+    const status = st || statusHint;
+    if (!status) continue;
+    const top = found[0].it;
+    pasteRows.push({ line, status, cands: found.map((f) => f.it), pick: top.id, qty: lineQty(line, top.name), date: status === 'not_ready' ? lineDate(line) : null,
+      order: (/\b(so|sop|do)[\s/-]*\d[\w/-]*/i.exec(line) || [])[0] || null, on: true });
+  }
+  $('p-out').innerHTML = pasteRows.length ? `<div class="sec"><h3>${pasteRows.length} tile${pasteRows.length > 1 ? 's' : ''} found. Check and tap Update.</h3>
+    ${pasteRows.map((r, i) => `<div class="p-row" data-pr="${i}"><label class="p-on"><input type="checkbox" data-pf="on" checked> <span class="muted">"${esc(r.line)}"</span></label>
+      <div class="two"><select data-pf="pick">${r.cands.map((c) => `<option value="${c.id}"${c.id === r.pick ? ' selected' : ''}>${esc(c.name)} · ${esc(c.brand)} · ${esc(sizeText(c.size))} · ${esc(c.client || 'stock')} (${qtyText(c.qty, c.unit)})</option>`).join('')}</select>
+        <select data-pf="status">${STATUS.map((s) => `<option value="${s.id}"${s.id === r.status ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select></div>
+      ${r.qty ? `<p class="muted p-note">Quantity in the message: ${num(r.qty)}. If it is less than the order, only that much is marked and the rest stays as it was.</p>` : ''}
+      ${r.date ? `<p class="muted p-note">Ready by ${day(r.date)}</p>` : ''}${r.status === 'loaded' ? '<p class="muted p-note">Add the truck later on the client page.</p>' : ''}</div>`).join('')}
+    <button class="btn brand wide" type="button" data-act="apply-paste">Update ${pasteRows.length} tile${pasteRows.length > 1 ? 's' : ''}</button></div>`
+    : '<p class="note-box" style="margin-top:12px">No tile names found. Check that the message has the tile names and words like "ready" or "not ready".</p>';
+}
+$('sheet').addEventListener('change', (e) => {
+  const row = e.target.closest('[data-pr]');
+  if (!row) return;
+  const r = pasteRows[row.dataset.pr];
+  const f = e.target.dataset.pf;
+  if (f === 'on') r.on = e.target.checked; else if (f === 'pick') r.pick = Number(e.target.value); else if (f === 'status') r.status = e.target.value;
+});
+async function applyPaste(btn) {
+  const rows = pasteRows.filter((r) => r.on);
+  if (!rows.length) return toast('Nothing ticked');
+  btn.disabled = true;
+  let done = 0;
+  for (const r of rows) {
+    const it = items.find((i) => i.id === r.pick);
+    if (!it) continue;
+    const patch = { status: r.status };
+    if (r.status === 'not_ready') patch.ready_by = r.date || it.ready_by || null; else patch.ready_by = null;
+    if (r.order && !it.order_no) patch.order_no = r.order.toUpperCase();
+    // part ready: mark only that much, the rest stays as it was on its own line
+    if (r.qty && it.unit === 'box' && r.qty < Number(it.qty)) {
+      const cq = it.client_qty == null ? null : Number(it.client_qty);
+      const { id, created_at, updated_at, updated_name, log, created_by, ...copy } = it;
+      const rest = Math.round((Number(it.qty) - r.qty) * 100) / 100;
+      const { error } = await db.from('loading_items').insert({ ...copy, qty: rest, client_qty: cq == null ? null : Math.max(0, cq - Math.min(cq, r.qty)) });
+      if (error) continue;
+      patch.qty = r.qty;
+      if (cq != null) patch.client_qty = Math.min(cq, r.qty);
+    }
+    const { error } = await db.from('loading_items').update(patch).eq('id', it.id);
+    if (!error) done++;
+  }
+  closeSheet(); await load(true); toast(`${done} tile${done === 1 ? '' : 's'} updated`); route();
+}
 
 // ---------- ready to load, brand-wise ----------
 
@@ -580,6 +908,7 @@ async function drawPages({ room, title, lines, cols, rows, foot }) {
     x.strokeStyle = '#e5e5e5'; x.lineWidth = 1; x.beginPath(); x.moveTo(M, y + h + 6); x.lineTo(PW - M, y + h + 6); x.stroke();
     y += h + 8;
   }
+  c.usedH = y;
   pages.forEach((p, i) => {
     const g = p.getContext('2d');
     g.font = F(400, 17); g.fillStyle = '#8a8a8a';
@@ -598,7 +927,17 @@ async function deliver(pages, name, kind) {
     pages.forEach((p, i) => { if (i) doc.addPage(); doc.addImage(p.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 595.28, 841.89); });
     files.push(new File([doc.output('blob')], `${name}.pdf`, { type: 'application/pdf' }));
   } else {
-    for (const [i, p] of pages.entries()) {
+    for (let [i, p] of pages.entries()) {
+      // a short last page is cut to its content, so the WhatsApp picture has no empty half
+      if (p.usedH && p.usedH < PH - 260) {
+        const h = Math.round(p.usedH + 110), cut = document.createElement('canvas');
+        cut.width = PW; cut.height = h;
+        const g = cut.getContext('2d');
+        g.drawImage(p, 0, 0, PW, p.usedH + 30, 0, 0, PW, p.usedH + 30);
+        g.fillStyle = '#fff'; g.fillRect(0, p.usedH + 30, PW, h);
+        g.drawImage(p, 0, PH - 80, PW, 80, 0, h - 80, PW, 80);
+        p = cut;
+      }
       const blob = await new Promise((ok) => p.toBlob(ok, 'image/jpeg', 0.92));
       files.push(new File([blob], `${name}${pages.length > 1 ? `-page-${i + 1}` : ''}.jpg`, { type: 'image/jpeg' }));
     }
@@ -639,7 +978,7 @@ async function makeStatusDoc(kind) {
     cols: [{ h: 'No.', w: 70 }, { h: 'Tile', w: 470 }, { h: 'Quantity', w: 180, align: 'r' }, { h: 'Status', w: 380, pill: true }],
     rows: c.items.map((it, i) => {
       const t = truckOf(it.truck_id);
-      const when = it.status === 'not_ready' && it.ready_by ? `Expected ready by ${day(it.ready_by)}` : it.status === 'loaded' && t?.eta ? `Expected here by ${day(t.eta)}` : '';
+      const when = it.status === 'not_ready' && it.ready_by ? `Expected ready by ${day(it.ready_by)}` : it.status === 'loaded' && t ? [`Truck ${t.truck_no}`, t.driver_phone && `driver ${t.driver_phone}`, t.eta && `here by ${day(t.eta)}`].filter(Boolean).join(' · ') : '';
       return { cells: [String(i + 1), [it.name, [brand && it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · ')], qtyText(clientQty(it), it.unit), [ST[it.status].client, when]], color: ST[it.status].color };
     }),
     foot: `${ROOMS[c.room]?.name || ''} · ${today()}`,

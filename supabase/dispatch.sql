@@ -41,3 +41,7 @@ create policy "own showroom dispatch orders" on public.dispatch_orders for all t
   using (public.is_staff() and (public.is_admin() or showroom = public.my_showroom()))
   with check (public.is_staff() and (public.is_admin() or showroom = public.my_showroom()));
 grant select, insert, update, delete on public.dispatch_orders to authenticated;
+
+-- the company the factory bills (Garg's Studio, KP Enterprises or Garg & Sons); empty = the item's showroom.
+-- Order lists are made separately per company so the factory bills each one right (Kirti 2026-12-16).
+alter table public.loading_items add column if not exists bill_to text check (bill_to is null or bill_to in ('gs', 'kp', 'gsn'));
