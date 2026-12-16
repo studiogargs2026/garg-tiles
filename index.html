@@ -141,7 +141,11 @@
           <label>Same discount on all items %<input id="sel-disc-all" type="number" inputmode="decimal" placeholder="e.g. 10"></label>
           <button id="sel-disc-apply" type="button" class="ghost small">Apply to all</button>
         </div>
-        <p class="muted q-only disc-note">Products added later get it too. You can still change any single item's discount in its own box.</p>
+        <div class="qty-row disc-all q-only">
+          <label>Same extra discount on all items %<input id="sel-disc2-all" type="number" inputmode="decimal" placeholder="e.g. 5"></label>
+          <button id="sel-disc2-apply" type="button" class="ghost small">Apply to all</button>
+        </div>
+        <p class="muted q-only disc-note">Products added later get it too. You can still change any single item's discount in its own box. The extra discount is taken off after the first one: ₹100 with 5% is ₹95, and 5% extra makes it ₹90.25.</p>
         <div id="fit-prices" class="fit-prices q-only" hidden>
           <h4>Bathroom fittings prices</h4>
           <div id="fit-kohler" class="fit-brand">
@@ -214,7 +218,7 @@
       </div>
       <p id="sel-msg" class="muted"></p>
       <button id="sel-delete" type="button" class="ghost del-whole">Delete</button>
-      <p class="muted version">SalesDesk by Garg · App version 60</p>
+      <p class="muted version">SalesDesk by Garg · App version 61</p>
     </section>
 
     <section id="dsend-view" hidden>
