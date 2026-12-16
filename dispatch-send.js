@@ -222,6 +222,7 @@ async function dsSend() {
     $('ds-send').hidden = true;
     $('ds-done').hidden = false;
     $('ds-open').href = `dispatch/?client=${id}`;
+    $('ds-open').hidden = !isAdmin;
     $('ds-done-text').textContent = todo.length && !changed.length ? `${todo.length} product${todo.length > 1 ? 's' : ''} sent to DispatchDesk for ${head.client}. ${toOrder ? `${toOrder} to order: the dispatch team will order ${toOrder > 1 ? 'them' : 'it'} from the factory.` : 'All are in our stock.'}`
       : `DispatchDesk updated for ${head.client}: ${[rows.length && `${todo.length} new`, changed.length && `${changed.length} changed`, gone && `${gone} taken off`].filter(Boolean).join(', ')}.`;
   } catch (err) {
