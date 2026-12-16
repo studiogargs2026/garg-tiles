@@ -195,3 +195,10 @@ label input, label select, label textarea { margin-top: 4px; }
 .tgroup { border-top: 1px solid var(--line); }
 .tgroup-h { display: flex; gap: 6px; align-items: baseline; padding: 8px 16px; background: var(--soft); font-size: .9rem; }
 .tgroup-h .r { margin-left: auto; font-weight: 600; }
+.tbl tr.grp td { background: #f3f6fa; border-top: 2px solid #dfe6ef; }
+.grp-in { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.grp-in b { font-size: 1.02rem; color: var(--navy); }
+.grp-in .btn { margin-left: auto; }
+@media (max-width: 759px) { .tbl.stack tr.grp { background: #f3f6fa; } }
+.msg-text { white-space: pre-wrap; font: .85rem/1.45 ui-monospace, Menlo, monospace; background: #f7f9fb; border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 6px 0 8px; max-height: 220px; overflow: auto; }
+.msg-b h3 .muted { font-weight: 400; font-size: .85rem; }
