@@ -371,6 +371,7 @@ function renderBulk() {
     ${['in_stock', 'to_order', 'ordered', 'ready', 'delivered'].map((s) => `<button class="btn small" type="button" data-bulk="${s}">${esc(ST[s].label)}</button>`).join('')}
     <button class="btn small" type="button" data-act="bulk-load">On a truck…</button>
     <button class="btn small" type="button" data-act="bulk-more">More…</button>
+    <button class="btn small brand" type="button" data-act="bulk-msg">&#9993; Order messages</button>
     ${isAdmin ? '<button class="btn small danger" type="button" data-act="bulk-delete">Delete</button>' : ''}
     <button class="btn small" type="button" data-act="uncheck">Clear</button>`;
 }
@@ -530,6 +531,11 @@ $('sheet').addEventListener('click', async (e) => {
     closeSheet(); await load(true); toast(`${ids.length} item${ids.length > 1 ? 's' : ''} deleted`); route();
     return;
   }
+  const mb = msgBlocks[e.target.closest('[data-mb]')?.dataset.mb];
+  if (act === 'msg-share' && mb) return shareText(blockText(mb, 'order'));
+  if (act === 'msg-pic' && mb) return blockPicture(mb, 'order');
+  if (act === 'msg-placed' && mb) return openPlacedBlock(mb);
+  if (act === 'msg-all') return shareText(msgBlocks.map((b) => blockText(b, 'order')).join('\n\n────────\n\n'));
   if (act === 'doc-save') return saveDoc(e.target);
   if (act === 'truck-save') {
     const tid = Number(e.target.dataset.t) || null;
@@ -576,6 +582,11 @@ $('sheet').addEventListener('click', async (e) => {
 
 document.addEventListener('click', async (e) => {
   if (e.target.closest('#sheet')) return;
+  const gchk = e.target.closest('[data-gchk]');
+  if (gchk) {
+    filteredItems().filter((i) => (i.brand || 'No brand') === gchk.dataset.gchk).forEach((i) => (gchk.checked ? checked.add(i.id) : checked.delete(i.id)));
+    return renderItems();
+  }
   const chk = e.target.closest('[data-check]');
   if (chk) {
     const id = Number(chk.dataset.check);
@@ -619,6 +630,9 @@ document.addEventListener('click', async (e) => {
     renderClient(c.key);
   }
   if (act === 'uncheck') { checked.clear(); if (onItems) renderItems(); else renderClient($('v-client').dataset.key); }
+  if (act === 'bulk-msg') { openMessages(items.filter((i) => checked.has(i.id))); return; }
+  const gm = e.target.closest('[data-gmsg]')?.dataset.gmsg;
+  if (act === 'group-msg') { openMessages(filteredItems().filter((i) => (i.brand || 'No brand') === gm && i.status === 'to_order')); return; }
   if (act === 'bulk-delete') { openDelete(items.filter((i) => checked.has(i.id)).map((i) => i.id), 'ticked'); return; }
   if (act === 'bulk-more') openMany();
   if (act === 'close-client') {
@@ -699,15 +713,17 @@ function factoryLines(its) {
   }
   return [...m.values()];
 }
-function orderBlocks() {
-  const its = shownItems().filter((i) => ORDER_MODES[orderMode].ids.includes(i.status));
+function orderBlocks() { return blocksOf(shownItems().filter((i) => ORDER_MODES[orderMode].ids.includes(i.status))); }
+// one block per billing firm and brand: one message for each factory
+function blocksOf(its) {
   const blocks = [];
   for (const firm of Object.keys(FIRMS)) {
     for (const [brand, list] of groupBy(its.filter((i) => billTo(i) === firm), (i) => i.brand || 'No brand')) blocks.push({ firm, brand, items: list, lines: factoryLines(list) });
   }
   return blocks;
 }
-function blockText(b) {
+function blockText(b, mode = orderMode) {
+  const orderMode = mode;
   const t = totals(b.items);
   const head = orderMode === 'order' ? `*ORDER: ${b.brand}*` : `*PLEASE CHECK STATUS: ${b.brand}*`;
   return [head, `Bill to: *${FIRMS[b.firm]}*`, `Date: ${today()}`, '',
@@ -746,7 +762,8 @@ function renderOrders() {
       : `<div class="card"><p class="empty">${orderMode === 'order' ? 'Nothing left to order.' : 'Nothing waiting at the factories.'}</p></div>`}`;
 }
 
-async function blockPicture(b) {
+async function blockPicture(b, mode = orderMode) {
+  const orderMode = mode;
   toast('Making it…');
   const t = totals(b.items);
   const pages = await drawPages({
@@ -759,12 +776,29 @@ async function blockPicture(b) {
   await deliver(pages, fileName(`${b.brand}-${FIRMS[b.firm]}-${orderMode === 'order' ? 'order' : 'check'}-${today()}`), 'png');
 }
 
-function openPlaced(bi) {
-  const b = orderBlocks()[bi];
+function openPlaced(bi) { openPlacedBlock(orderBlocks()[bi]); }
+function openPlacedBlock(b) {
   sheetIds = b.items.map((i) => i.id);
   openSheet(`<h2>Order placed: ${esc(b.brand)}</h2><p class="muted">${b.lines.length} tile${b.lines.length > 1 ? 's' : ''}, bill to ${esc(FIRMS[b.firm])}.</p>
     <label>Factory order no. (optional)<input id="s-ono" placeholder="e.g. SOP05151"></label>
     <div class="btn-row"><button class="btn brand" type="button" data-act="save-placed" style="flex:1">Mark order placed</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+}
+
+// factory order messages for chosen items (All items): one message per brand and billing firm
+let msgBlocks = [];
+function openMessages(its) {
+  msgBlocks = blocksOf(its);
+  if (!msgBlocks.length) return toast('Tick some tiles first');
+  const other = its.filter((i) => i.status !== 'to_order').length;
+  openSheet(`<h2>Factory order messages</h2>
+    <p class="muted">${msgBlocks.length} message${msgBlocks.length > 1 ? 's' : ''}, one for each brand${Object.keys(FIRMS).length > 1 ? ' and billing firm' : ''}. No client names. Send each one, then tap "Order placed".</p>
+    ${other ? `<p class="note-box">${other} of the ticked tile${other > 1 ? 's are' : ' is'} not "To order" (already ordered, ready or in stock). ${other > 1 ? 'They are' : 'It is'} in the messages too.</p>` : ''}
+    ${msgBlocks.map((b, i) => { const t = totals(b.items); return `<div class="sec msg-b"><h3>${esc(b.brand)} <span class="muted">· bill to ${esc(FIRMS[b.firm])} · ${b.lines.length} tile${b.lines.length > 1 ? 's' : ''} · ${esc(t.text)}</span></h3>
+      <pre class="msg-text">${esc(blockText(b, 'order'))}</pre>
+      <div class="btn-row"><button class="btn small brand" type="button" data-act="msg-share" data-mb="${i}">Send on WhatsApp</button>
+        <button class="btn small" type="button" data-act="msg-pic" data-mb="${i}">Picture</button>
+        <button class="btn small" type="button" data-act="msg-placed" data-mb="${i}">&#10003; Order placed</button></div></div>`; }).join('')}
+    <div class="btn-row">${msgBlocks.length > 1 ? '<button class="btn" type="button" data-act="msg-all" style="flex:1">Send all in one WhatsApp message</button>' : ''}<button class="btn" type="button" data-act="close">Close</button></div>`);
 }
 
 // ---------- reading the team's WhatsApp message ----------
@@ -999,7 +1033,7 @@ function filteredItems() {
     const t = truckOf(i.truck_id);
     const hay = [i.name, i.brand, i.client, sizeText(i.size), sizeMm(i.size), i.finish, i.order_no, t?.truck_no, t?.transporter].join(' ').toLowerCase();
     return w.every((x) => hay.includes(x));
-  }).sort((a, b) => STATUS.findIndex((s) => s.id === a.status) - STATUS.findIndex((s) => s.id === b.status) || (a.brand || '').localeCompare(b.brand || '') || a.name.localeCompare(b.name));
+  }).sort((a, b) => (a.brand || '~').localeCompare(b.brand || '~') || STATUS.findIndex((s) => s.id === a.status) - STATUS.findIndex((s) => s.id === b.status) || a.name.localeCompare(b.name));
 }
 
 function renderItems(keepFocus) {
@@ -1021,7 +1055,7 @@ function renderItems(keepFocus) {
       <div class="total-bar" style="margin:0;border-radius:0"><span>Total</span><b>${esc(t.text)}</b><span class="weight">${t.kg ? `about ${weightText(t.kg)}` : ''}</span>
         ${list.length ? `<button class="btn small" type="button" data-act="tick-all" style="margin-left:auto">${list.every((i) => checked.has(i.id)) ? 'Untick all' : `Tick all ${list.length}`}</button>` : ''}</div>
       ${list.length ? `<table class="tbl stack"><thead><tr><th class="chk"><input type="checkbox" data-act="check-all"${list.every((i) => checked.has(i.id)) ? ' checked' : ''} aria-label="Select all"></th><th>Tile</th><th>Client</th><th>Firm</th><th class="r">Qty</th><th>Status</th><th class="r">Weight</th><th class="r">Updated</th></tr></thead><tbody>
-        ${list.map((it) => `<tr class="click${checked.has(it.id) ? ' on' : ''}" data-item="${it.id}"><td class="chk"><input type="checkbox" data-check="${it.id}"${checked.has(it.id) ? ' checked' : ''} aria-label="Select"></td><td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
+        ${list.map((it, k) => `${k === 0 || (list[k - 1].brand || 'No brand') !== (it.brand || 'No brand') ? brandRow(list, it.brand || 'No brand') : ''}<tr class="click${checked.has(it.id) ? ' on' : ''}" data-item="${it.id}"><td class="chk"><input type="checkbox" data-check="${it.id}"${checked.has(it.id) ? ' checked' : ''} aria-label="Select"></td><td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
           <td data-l="Client">${esc(it.client || 'Our stock')} ${roomShown === 'all' ? roomBadge(it.showroom) : ''}</td>
           <td data-l="Firm">${esc(FIRMS[billTo(it)])}</td>
           <td class="r" data-l="Qty">${qtyText(it.qty, it.unit)}${Number(it.qty) > clientQty(it) && it.client ? `<span class="sub">client ${num(clientQty(it))}</span>` : ''}</td>
@@ -1035,6 +1069,17 @@ function renderItems(keepFocus) {
   q.addEventListener('input', () => { itemQuery = q.value; const pos = q.selectionStart; renderItems(); $('i-q').focus(); $('i-q').setSelectionRange(pos, pos); });
   $('i-brand').addEventListener('change', (e) => { itemBrand = e.target.value; renderItems(); });
   $('i-firm').addEventListener('change', (e) => { itemFirm = e.target.value; renderItems(); });
+}
+
+// heading row for one brand in All items: totals, tick the brand, and its order message
+function brandRow(list, brand) {
+  const its = list.filter((i) => (i.brand || 'No brand') === brand);
+  const t = totals(its);
+  const toOrder = its.filter((i) => i.status === 'to_order').length;
+  const allOn = its.every((i) => checked.has(i.id));
+  return `<tr class="grp"><td class="chk"><input type="checkbox" data-gchk="${esc(brand)}"${allOn ? ' checked' : ''} aria-label="Tick all ${esc(brand)}"></td>
+    <td colspan="7"><div class="grp-in"><b>${esc(brand)}</b><span class="muted">${its.length} item${its.length > 1 ? 's' : ''} · ${esc(t.text)}${t.kg ? ` · ${weightText(t.kg)}` : ''}</span>
+    ${toOrder ? `<button class="btn small brand" type="button" data-act="group-msg" data-gmsg="${esc(brand)}">&#9993; Order message (${toOrder})</button>` : ''}</div></td></tr>`;
 }
 
 async function makeItemsDoc(kind) {
