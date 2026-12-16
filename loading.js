@@ -21,9 +21,14 @@ const LD_STATUS = [
   { id: 'pending', label: 'Pending for loading', long: 'Pending for loading', color: '#d98a00' },
   { id: 'loaded', label: 'Loaded', long: 'Material loaded in truck', color: '#0d8a8a' },
   { id: 'received', label: 'Received', long: 'Received at our godown', color: '#64748b' },
+  // from the Dispatch app (2026-12-16): the client's tile was already in our stock, or was handed over
+  { id: 'in_stock', label: 'In our stock', long: 'Already in our stock', color: '#0b5cab' },
+  { id: 'delivered', label: 'Delivered', long: 'Delivered to the client', color: '#475569' },
 ];
+// done as far as the factory goes: nothing more to order, load or receive
+const LD_CLOSED = new Set(['received', 'in_stock', 'delivered']);
 const LD_ST = Object.fromEntries(LD_STATUS.map((s) => [s.id, s]));
-const LD_ACTIVE = LD_STATUS.filter((s) => s.id !== 'received').map((s) => s.id);
+const LD_ACTIVE = LD_STATUS.filter((s) => !LD_CLOSED.has(s.id)).map((s) => s.id);
 const LD_UNIT = { box: 'box', pcs: 'pcs', sqft: 'sq ft' };
 const LD_EXTRA_BRANDS = ['Boffo', 'Exotica', 'Gryphon', 'Omex', 'Techno', 'Velbon', 'Subway', 'Somany', 'Kajaria'];
 
@@ -126,7 +131,7 @@ async function ldLoad() {
   $('ld-status').textContent = 'Loading…';
   const since = new Date(Date.now() - 45 * 864e5).toISOString();
   const [{ data: items, error }, { data: trucks }] = await Promise.all([
-    db.from('loading_items').select('*').in('showroom', ldRooms()).or(`status.neq.received,updated_at.gt.${since}`).order('created_at').limit(3000),
+    db.from('loading_items').select('*').in('showroom', ldRooms()).or(`status.not.in.(received,in_stock,delivered),updated_at.gt.${since}`).order('created_at').limit(3000),
     db.from('loading_trucks').select('*').in('showroom', ldRooms()).order('created_at', { ascending: false }).limit(200),
   ]);
   if (error) { $('ld-status').textContent = 'Could not load. Check your internet and try again.'; return false; }
@@ -166,7 +171,7 @@ function ldShownItems() {
   const brand = $('ld-brand').value;
   const words = $('ld-q').value.toLowerCase().split(/\s+/).filter(Boolean);
   return ldItems.filter((it) => {
-    if (ldFilter === 'active' ? it.status === 'received' : ldFilter !== 'all' && it.status !== ldFilter) return false;
+    if (ldFilter === 'active' ? LD_CLOSED.has(it.status) : ldFilter !== 'all' && it.status !== ldFilter) return false;
     if (brand && it.brand !== brand) return false;
     if (!words.length) return true;
     const t = ldTruck(it.truck_id);
@@ -179,7 +184,7 @@ function ldChips() {
   const count = (pred) => ldItems.filter(pred);
   const chip = (id, label, items, color) => `<button type="button" class="ld-chip${ldFilter === id ? ' on' : ''}" data-ld-filter="${id}" style="--c:${color}">
     <b>${items.length}</b> ${esc(label)}<small>${esc(ldTotals(items).text)}</small></button>`;
-  $('ld-chips').innerHTML = chip('active', 'All open', count((i) => i.status !== 'received'), '#f05a28')
+  $('ld-chips').innerHTML = chip('active', 'All open', count((i) => !LD_CLOSED.has(i.status)), '#f05a28')
     + LD_STATUS.map((s) => chip(s.id, s.label, count((i) => i.status === s.id), s.color)).join('');
 }
 
@@ -491,7 +496,7 @@ $('ld-item-delete').addEventListener('click', async () => {
 
 function ldOpenAdd() {
   $('ld-add-room').textContent = `For ${SHOWROOMS[ldRoomForNew()].name}`;
-  $('ld-add-status').innerHTML = LD_STATUS.filter((s) => !['loaded', 'received'].includes(s.id))
+  $('ld-add-status').innerHTML = LD_STATUS.filter((s) => !['loaded', 'received', 'delivered'].includes(s.id))
     .map((s) => `<option value="${s.id}">${esc(s.long)}</option>`).join('');
   $('ld-save-msg').textContent = '';
   ldFillBrands();
@@ -649,7 +654,7 @@ $('ld-add-save').addEventListener('click', async () => {
 let ldOrderTicked = new Set();
 
 function ldOpenOrder() {
-  const brands = [...new Set(ldItems.filter((i) => i.status !== 'received').map((i) => i.brand))];
+  const brands = [...new Set(ldItems.filter((i) => !LD_CLOSED.has(i.status)).map((i) => i.brand))];
   const toOrder = (b) => ldItems.filter((i) => i.brand === b && i.status === 'to_order').length;
   brands.sort((a, b) => toOrder(b) - toOrder(a) || a.localeCompare(b));
   $('ld-o-brand').innerHTML = brands.length

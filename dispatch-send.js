@@ -1,0 +1,147 @@
+// "Client approved: send to Dispatch" (2026-12-16). A quotation the client said yes to goes to the
+// Dispatch app: one dispatch_orders row for the client and one loading_items row per tile, so the
+// Loading tab and the Dispatch app share the same list (supabase/dispatch.sql). Every product needs a
+// brand and the weight of one box before it can go; catalog tiles bring both, hand-typed ones are
+// filled here. Bathroom fittings are not sent (the Dispatch app is for tiles).
+views.push('dsend-view');
+
+let dsLines = [];         // the products on the send screen
+let dsOrder = null;       // the dispatch_orders row when this quotation was sent before
+
+function dsIsFitting(it) { return isFit(it) || (it.kind === 'other' && it.role === 'Fitting'); }
+
+// one line per tile of the quotation, with what Dispatch needs
+function dsCollect() {
+  const out = [];
+  sel.data.areas.forEach((area, ai) => area.items.forEach((it, ii) => {
+    if (dsIsFitting(it)) return;
+    if (it.kind === 'tile') {
+      const o = offerOf(it);
+      const boxes = Number(it.boxes) || 0;
+      out.push({ it, area: area.name || `Area ${ai + 1}`, key: `${area.name || ai}|t${it.id}|${o.size || ''}|${o.finish || ''}`,
+        tile_id: it.id, name: it.name, brand: (it.brand || '').trim(), size: o.size || '', finish: o.finish || '',
+        qty: boxes || Number(it.sqft) || 0, unit: boxes ? 'box' : 'sqft', box_sqft: boxSqftOf(it) || null, pcs: pcsOf(it) || null,
+        kg: Number(it.kgBox) > 0 ? Number(it.kgBox) : null, est: false });
+    } else if (it.kind === 'other' && (it.desc || '').trim()) {
+      const boxes = Number(it.boxes) || 0;
+      const unit = boxes ? 'box' : it.unit === 'Sqft' ? 'sqft' : 'pcs';
+      out.push({ it, area: area.name || `Area ${ai + 1}`, key: `${area.name || ai}|o${ii}|${it.desc.trim().toLowerCase()}|${it.size || ''}`,
+        tile_id: null, name: it.desc.trim(), brand: (it.brand || '').trim(), size: (it.size || '').trim(), finish: '',
+        qty: boxes || Number(it.qty) || 0, unit, box_sqft: otherBoxSqft(it), pcs: Number(it.pcs) || null,
+        kg: Number(it.kgBox) > 0 ? Number(it.kgBox) : null, est: false });
+    }
+  }));
+  return out;
+}
+
+// weight of one box from the catalog (or worked out from size and thickness, flagged as estimate)
+async function dsFillWeights(lines) {
+  const ids = [...new Set(lines.filter((l) => l.tile_id && !l.kg).map((l) => l.tile_id))];
+  if (!ids.length) return;
+  const { data } = await db.from('offers').select('id, tile_id, size, finish, packing, box_sqft, weight_kg, thickness_mm').in('tile_id', ids);
+  for (const l of lines) {
+    if (!l.tile_id) continue;
+    const offers = (data || []).filter((o) => o.tile_id === l.tile_id);
+    const o = offers.find((x) => x.size === l.size && (x.finish || '') === l.finish) || offers.find((x) => x.size === l.size) || null;
+    l.offer_id = o?.id || null;
+    if (!l.kg && o) { const w = ldBoxKg(o, l.size, l.pcs); if (w.kg) { l.kg = w.kg; l.est = w.est; } }
+  }
+}
+
+async function openDispatchSend() {
+  if (!sel.client.trim()) return alert("Please type the client's name first.");
+  if (!(await saveSelection(true))) return;
+  show('dsend-view');
+  $('ds-client').textContent = `${sel.client.trim()}${sel.quote_no ? ` · Quote ${sel.quote_no}` : ''} · ${SHOWROOMS[roomOf(sel)].name}`;
+  $('ds-list').innerHTML = '<p class="muted">Getting the tiles ready…</p>';
+  $('ds-msg').textContent = '';
+  $('ds-done').hidden = true;
+  $('ds-send').hidden = false;
+  await db.rpc('set_my_showroom', { p_showroom: showroom });
+  const [{ data: order }] = await Promise.all([db.from('dispatch_orders').select('id, approved_at').eq('selection_id', sel.id).maybeSingle()]);
+  dsOrder = order || null;
+  let sent = new Set();
+  if (dsOrder) {
+    const { data } = await db.from('loading_items').select('quote_key').eq('dispatch_id', dsOrder.id);
+    sent = new Set((data || []).map((r) => r.quote_key));
+  }
+  dsLines = dsCollect();
+  dsLines.forEach((l) => (l.sent = sent.has(l.key)));
+  await dsFillWeights(dsLines);
+  dsRender();
+}
+
+function dsRender() {
+  const fits = sel.data.areas.flatMap((a) => a.items).filter(dsIsFitting).length;
+  $('ds-before').innerHTML = dsOrder
+    ? `<p class="ds-note">Sent to Dispatch before, on ${new Date(dsOrder.approved_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}. Only products added since then will be sent now.</p>` : '';
+  $('ds-fits').textContent = fits ? `${fits} bathroom fitting${fits > 1 ? 's are' : ' is'} not sent (Dispatch is for tiles).` : '';
+  if (!dsLines.length) { $('ds-list').innerHTML = '<p class="muted">This quotation has no tiles to send.</p>'; $('ds-send').hidden = true; return; }
+  $('ds-list').innerHTML = dsLines.map((l, i) => `<div class="ds-line${l.sent ? ' sent' : ''}" data-ds="${i}">
+      <div class="ds-top"><b>${esc(l.name)}</b><span class="muted">${esc([l.area, l.size && (/cm$/.test(l.size) ? printedSize(l.size) : l.size), l.finish].filter(Boolean).join(' · '))}</span>
+        <span class="ds-qty">${ldNum(l.qty)} ${l.unit === 'box' ? 'box' : l.unit === 'sqft' ? 'sq ft' : 'pcs'}</span></div>
+      ${l.sent ? '<p class="muted">Already in Dispatch</p>' : `<div class="qty-row">
+        <label>Brand<input data-ds-f="brand" value="${esc(l.brand)}" placeholder="needed"${l.brand ? '' : ' class="need"'}></label>
+        <label>Weight of 1 box, kg<input data-ds-f="kg" type="number" inputmode="decimal" value="${l.kg ?? ''}" placeholder="needed"${l.kg ? '' : ' class="need"'}></label>
+      </div>${l.est ? '<p class="muted ds-est">Weight worked out from size and thickness. Change it if the box says otherwise.</p>' : ''}`}
+    </div>`).join('');
+}
+
+$('ds-list').addEventListener('input', (e) => {
+  const f = e.target.dataset.dsF;
+  const l = dsLines[e.target.closest('[data-ds]')?.dataset.ds];
+  if (!f || !l) return;
+  if (f === 'brand') l.brand = e.target.value.trim();
+  else { l.kg = Number(e.target.value) > 0 ? Number(e.target.value) : null; l.est = false; }
+  e.target.classList.toggle('need', !(f === 'brand' ? l.brand : l.kg));
+});
+
+async function dsSend() {
+  const todo = dsLines.filter((l) => !l.sent);
+  if (!todo.length) { $('ds-msg').textContent = 'Everything in this quotation is already in Dispatch.'; return; }
+  const missing = todo.filter((l) => !l.brand || !l.kg || !(l.qty > 0));
+  if (missing.length) {
+    document.querySelectorAll('#ds-list input').forEach((i) => i.classList.toggle('need', !i.value.trim()));
+    $('ds-msg').textContent = `Please fill the brand and box weight for all products (${missing.length} left${missing.some((l) => !(l.qty > 0)) ? '; some have no quantity in the quotation' : ''}).`;
+    return;
+  }
+  $('ds-send').disabled = true;
+  $('ds-msg').textContent = 'Sending…';
+  try {
+    const room = roomOf(sel);
+    const head = { client: sel.client.trim(), phone: sel.data.phone || null, address: sel.data.address || null, quote_no: sel.quote_no || null };
+    let id = dsOrder?.id;
+    if (id) {
+      const { error } = await db.from('dispatch_orders').update({ ...head, status: 'open' }).eq('id', id);
+      if (error) throw error;
+    } else {
+      const { data, error } = await db.from('dispatch_orders').insert({ ...head, selection_id: sel.id, showroom: room }).select('id, approved_at').single();
+      if (error) throw error;
+      dsOrder = data; id = data.id;
+    }
+    const rows = todo.map((l) => ({ showroom: room, client: head.client, brand: l.brand, tile_id: l.tile_id, offer_id: l.offer_id || null,
+      name: l.name, size: l.size || null, finish: l.finish || null, qty: l.qty, client_qty: l.qty, unit: l.unit,
+      box_sqft: l.box_sqft, pcs_per_box: l.pcs, kg_per_box: l.kg, kg_estimated: !!l.est, status: 'to_order', dispatch_id: id, quote_key: l.key }));
+    const { error } = await db.from('loading_items').insert(rows);
+    if (error) throw error;
+    // keep the brand and weight typed here on the quotation too
+    for (const l of todo) { l.it.brand = l.brand; l.it.kgBox = l.kg; }
+    todo.forEach((l) => (l.sent = true));
+    await saveSelection(true);
+    dsRender();
+    $('ds-msg').textContent = '';
+    $('ds-send').hidden = true;
+    $('ds-done').hidden = false;
+    $('ds-open').href = `dispatch/?client=${id}`;
+    $('ds-done-text').textContent = `${rows.length} product${rows.length > 1 ? 's' : ''} sent to Dispatch for ${head.client}. Mark there which are in our stock and which to order.`;
+  } catch (err) {
+    $('ds-msg').textContent = /permission|policy|denied/i.test(err?.message || '') ? 'This quotation belongs to another showroom. Ask an admin to send it.'
+      : 'Could not send. Check your internet and try again.';
+  } finally {
+    $('ds-send').disabled = false;
+  }
+}
+
+$('sel-dispatch').addEventListener('click', () => openDispatchSend().catch(() => alert('Could not open. Check your internet and try again.')));
+$('ds-send').addEventListener('click', dsSend);
+$('ds-back').addEventListener('click', () => history.back());

@@ -397,3 +397,17 @@ body.ld-mode .ghost.ld-del { border-color: var(--error); color: var(--error); }
 .ld-selbar button { width: 100%; padding: 10px 8px; }
 #ld-item-delete { display: none; }
 .sel-row .edited { display: block; font-size: .78rem; margin-top: 3px; color: #b4532a; }
+
+/* Send to Dispatch (dispatch-send.js) */
+.ds-btn { display: block; width: 100%; margin-top: 10px; background: #0b5cab; }
+.ds-line { background: var(--card, #fff); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 8px 0; }
+.ds-line.sent { opacity: .6; }
+.ds-top { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; margin-bottom: 6px; }
+.ds-top b { flex: 1 1 100%; }
+.ds-qty { margin-left: auto; font-weight: 600; }
+.ds-line input.need { border-color: var(--error); background: #fff4f2; }
+.ds-est { font-size: .8rem; margin: -4px 0 0; }
+.ds-note { background: #eef4ff; border-radius: 10px; padding: 8px 10px; }
+.error-text { color: var(--error); }
+.ds-open { display: block; text-align: center; text-decoration: none; margin-top: 8px; }
+.ds-back { display: block; width: 100%; margin-top: 12px; }
