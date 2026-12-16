@@ -3,6 +3,8 @@
 // Loading tab and the Dispatch app share the same list (supabase/dispatch.sql). Every product needs a
 // brand and the weight of one box before it can go; catalog tiles bring both, hand-typed ones are
 // filled here. Bathroom fittings are not sent (the Dispatch app is for tiles).
+// Step 1 is the Sales Executive's stock check (Kirti 2026-12-16): every new product is marked "In our
+// stock", "To order" or "Part in stock" before it can go; the dispatch team then orders the rest.
 views.push('dsend-view');
 
 let dsLines = [];         // the products on the send screen
@@ -22,14 +24,14 @@ function dsCollect() {
       out.push({ it, area: area.name || `Area ${ai + 1}`, key: `${area.name || ai}|t${it.id}|${o.size || ''}|${o.finish || ''}`,
         tile_id: it.id, name: it.name, brand: (it.brand || '').trim(), size: o.size || '', finish: o.finish || '',
         qty: boxes || Number(it.sqft) || 0, unit: boxes ? 'box' : 'sqft', box_sqft: boxSqftOf(it) || null, pcs: pcsOf(it) || null,
-        kg: Number(it.kgBox) > 0 ? Number(it.kgBox) : null, est: false });
+        kg: Number(it.kgBox) > 0 ? Number(it.kgBox) : null, est: false, stock: null, inStock: null });
     } else if (it.kind === 'other' && (it.desc || '').trim()) {
       const boxes = Number(it.boxes) || 0;
       const unit = boxes ? 'box' : it.unit === 'Sqft' ? 'sqft' : 'pcs';
       out.push({ it, area: area.name || `Area ${ai + 1}`, key: `${area.name || ai}|o|${it.desc.trim().toLowerCase()}|${(it.size || '').trim()}`,
         tile_id: null, name: it.desc.trim(), brand: (it.brand || '').trim(), size: (it.size || '').trim(), finish: '',
         qty: boxes || Number(it.qty) || 0, unit, box_sqft: otherBoxSqft(it), pcs: Number(it.pcs) || null,
-        kg: Number(it.kgBox) > 0 ? Number(it.kgBox) : null, est: false });
+        kg: Number(it.kgBox) > 0 ? Number(it.kgBox) : null, est: false, stock: null, inStock: null });
     }
   }));
   return out;
@@ -97,18 +99,36 @@ function dsRender() {
         : l.sent ? '<p class="muted">Already in DispatchDesk, no change</p>' : `<div class="qty-row">
         <label>Brand<input data-ds-f="brand" value="${esc(l.brand)}" placeholder="needed"${l.brand ? '' : ' class="need"'}></label>
         <label>Weight of 1 box, kg<input data-ds-f="kg" type="number" inputmode="decimal" value="${l.kg ?? ''}" placeholder="needed"${l.kg ? '' : ' class="need"'}></label>
-      </div>${l.est ? '<p class="muted ds-est">Weight worked out from size and thickness. Change it if the box says otherwise.</p>' : ''}`}
+      </div>${l.est ? '<p class="muted ds-est">Weight worked out from size and thickness. Change it if the box says otherwise.</p>' : ''}
+      <div class="ds-stock${l.stock ? '' : ' need'}"><span>Stock check</span>
+        ${[['stock', 'In our stock'], ['order', 'To order'], ['part', 'Part in stock']].map(([k, t]) => `<button type="button" data-ds-stock="${k}" class="${l.stock === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+      ${l.stock === 'part' ? `<div class="qty-row"><label>How many in our stock (${l.unit === 'box' ? 'box' : l.unit === 'sqft' ? 'sq ft' : 'pcs'})<input data-ds-f="inStock" type="number" inputmode="decimal" value="${l.inStock ?? ''}" placeholder="needed"${l.inStock > 0 && l.inStock < l.qty ? '' : ' class="need"'}></label>
+        <p class="muted">${l.inStock > 0 && l.inStock < l.qty ? `${ldNum(l.qty - l.inStock)} to order` : `Less than ${ldNum(l.qty)}`}</p></div>` : ''}`}
     </div>`).join('') + (dsGone.length ? `<div class="ds-line ds-gone"><b>Taken off the quotation</b>
       ${dsGone.map((r) => `<p>${esc(r.name)} · ${ldNum(r.client_qty ?? r.qty)} ${r.unit === 'sqft' ? 'sq ft' : r.unit}</p>`).join('')}
       <p class="muted">Not ordered yet: removed from DispatchDesk. Already ordered: kept as our stock.</p></div>` : '');
 }
 
+$('ds-list').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-ds-stock]');
+  const l = dsLines[e.target.closest('[data-ds]')?.dataset.ds];
+  if (!b || !l) return;
+  l.stock = b.dataset.dsStock;
+  dsRender();
+  if (l.stock === 'part') document.querySelector(`[data-ds="${dsLines.indexOf(l)}"] [data-ds-f="inStock"]`)?.focus();
+});
 $('ds-list').addEventListener('input', (e) => {
   const f = e.target.dataset.dsF;
   const l = dsLines[e.target.closest('[data-ds]')?.dataset.ds];
   if (!f || !l) return;
   if (f === 'brand') l.brand = e.target.value.trim();
-  else { l.kg = Number(e.target.value) > 0 ? Number(e.target.value) : null; l.est = false; }
+  else if (f === 'inStock') {
+    l.inStock = Number(e.target.value) > 0 ? Number(e.target.value) : null;
+    const ok = l.inStock > 0 && l.inStock < l.qty;
+    e.target.classList.toggle('need', !ok);
+    e.target.closest('.qty-row').querySelector('p').textContent = ok ? `${ldNum(l.qty - l.inStock)} to order` : `Less than ${ldNum(l.qty)}`;
+    return;
+  } else { l.kg = Number(e.target.value) > 0 ? Number(e.target.value) : null; l.est = false; }
   e.target.classList.toggle('need', !(f === 'brand' ? l.brand : l.kg));
 });
 
@@ -160,6 +180,12 @@ async function dsSend() {
     $('ds-msg').textContent = `Please fill the brand and box weight for all products (${missing.length} left${missing.some((l) => !(l.qty > 0)) ? '; some have no quantity in the quotation' : ''}).`;
     return;
   }
+  const unchecked = todo.filter((l) => !l.stock || (l.stock === 'part' && !(l.inStock > 0 && l.inStock < l.qty)));
+  if (unchecked.length) {
+    dsRender();
+    $('ds-msg').textContent = `Stock check: please mark ${unchecked.length === todo.length ? 'every product' : `${unchecked.length} more product${unchecked.length > 1 ? 's' : ''}`} as "In our stock", "To order" or "Part in stock".`;
+    return;
+  }
   $('ds-send').disabled = true;
   $('ds-msg').textContent = 'Sending…';
   try {
@@ -174,9 +200,13 @@ async function dsSend() {
       if (error) throw error;
       dsOrder = data; id = data.id;
     }
-    const rows = todo.map((l) => ({ showroom: room, client: head.client, brand: l.brand, tile_id: l.tile_id, offer_id: l.offer_id || null,
-      name: l.name, size: l.size || null, finish: l.finish || null, qty: l.qty, client_qty: l.qty, unit: l.unit,
-      box_sqft: l.box_sqft, pcs_per_box: l.pcs, kg_per_box: l.kg, kg_estimated: !!l.est, status: 'to_order', dispatch_id: id, quote_key: l.key }));
+    const row = (l, qty, status) => ({ showroom: room, client: head.client, brand: l.brand, tile_id: l.tile_id, offer_id: l.offer_id || null,
+      name: l.name, size: l.size || null, finish: l.finish || null, qty, client_qty: qty, unit: l.unit,
+      box_sqft: l.box_sqft, pcs_per_box: l.pcs, kg_per_box: l.kg, kg_estimated: !!l.est, status, dispatch_id: id, quote_key: l.key });
+    // the stock check: in stock, to order, or split in two lines
+    const rows = todo.flatMap((l) => l.stock === 'stock' ? [row(l, l.qty, 'in_stock')] : l.stock === 'order' ? [row(l, l.qty, 'to_order')]
+      : [row(l, l.inStock, 'in_stock'), row(l, Math.round((l.qty - l.inStock) * 100) / 100, 'to_order')]);
+    const toOrder = todo.filter((l) => l.stock !== 'stock').length;
     const gone = dsGone.length;
     if (rows.length) { const { error } = await db.from('loading_items').insert(rows); if (error) throw error; }
     await dsApplyChanges(changed, room, head.client, id);
@@ -192,8 +222,8 @@ async function dsSend() {
     $('ds-send').hidden = true;
     $('ds-done').hidden = false;
     $('ds-open').href = `dispatch/?client=${id}`;
-    $('ds-done-text').textContent = rows.length && !changed.length ? `${rows.length} product${rows.length > 1 ? 's' : ''} sent to DispatchDesk for ${head.client}. Mark there which are in our stock and which to order.`
-      : `DispatchDesk updated for ${head.client}: ${[rows.length && `${rows.length} new`, changed.length && `${changed.length} changed`, gone && `${gone} taken off`].filter(Boolean).join(', ')}.`;
+    $('ds-done-text').textContent = todo.length && !changed.length ? `${todo.length} product${todo.length > 1 ? 's' : ''} sent to DispatchDesk for ${head.client}. ${toOrder ? `${toOrder} to order: the dispatch team will order ${toOrder > 1 ? 'them' : 'it'} from the factory.` : 'All are in our stock.'}`
+      : `DispatchDesk updated for ${head.client}: ${[rows.length && `${todo.length} new`, changed.length && `${changed.length} changed`, gone && `${gone} taken off`].filter(Boolean).join(', ')}.`;
   } catch (err) {
     $('ds-msg').textContent = /permission|policy|denied/i.test(err?.message || '') ? 'This quotation belongs to another showroom. Ask an admin to send it.'
       : 'Could not send. Check your internet and try again.';
