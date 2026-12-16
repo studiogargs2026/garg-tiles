@@ -1,0 +1,712 @@
+// DispatchDesk by Garg (2026-12-16). A separate app, linked to SalesDesk, for following every client's
+// tiles from the approved quotation to delivery. Data: dispatch_orders (one per approved quotation)
+// and loading_items (one per tile; the same rows as SalesDesk's Loading tab), see supabase/dispatch.sql.
+// Screens: a dashboard (all showrooms for admins, or one showroom), the client list, one client's
+// tiles with their status, and the brand-wise list of material ready to load with its weight.
+const { supabaseUrl, supabaseKey } = window.GARG_CONFIG;
+const db = supabase.createClient(supabaseUrl, supabaseKey);
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+const ROOMS = {
+  gs: { name: "Garg's Studio", short: "Garg's Studio", logo: '../icons/gs-logo.jpg', color: '#f05a28' },
+  kp: { name: 'KP Enterprises', short: 'KP Enterprises', logo: '../icons/kp-logo.jpg', color: '#21688a' },
+  gsn: { name: 'Garg & Sons', short: 'Garg & Sons', logo: '../icons/gsn-logo.jpg', color: '#b8902f' },
+};
+const ROOM_KEY = 'garg-showroom';
+
+// every place a tile can be, in order; "client" is how it is said to the client in the status PDF
+const STATUS = [
+  { id: 'to_order', label: 'To order', color: '#5a1ba9', client: 'Being ordered' },
+  { id: 'ordered', label: 'Order placed', color: '#0176d3', client: 'Ordered from factory' },
+  { id: 'not_ready', label: 'Not ready at factory', color: '#ba0517', client: 'Being made at factory' },
+  { id: 'ready', label: 'Ready at factory', color: '#2e844a', client: 'Ready at factory' },
+  { id: 'pending', label: 'Pending for loading', color: '#a96404', client: 'Ready, loading soon' },
+  { id: 'loaded', label: 'On the way (loaded)', color: '#0b827c', client: 'On the way' },
+  { id: 'received', label: 'Received in godown', color: '#3e3e3c', client: 'Ready in our godown' },
+  { id: 'in_stock', label: 'In our stock', color: '#014486', client: 'Ready in our godown' },
+  { id: 'delivered', label: 'Delivered', color: '#8a8a8a', client: 'Delivered' },
+];
+const ST = Object.fromEntries(STATUS.map((s) => [s.id, s]));
+// the steps shown across the top of a client's page
+const STAGES = [
+  { label: 'To order', ids: ['to_order'] },
+  { label: 'At factory', ids: ['ordered', 'not_ready'] },
+  { label: 'Ready', ids: ['ready', 'pending'] },
+  { label: 'On the way', ids: ['loaded'] },
+  { label: 'In godown', ids: ['received', 'in_stock'] },
+  { label: 'Delivered', ids: ['delivered'] },
+];
+const IN_HAND = new Set(['received', 'in_stock', 'delivered']);   // nothing left to get from the factory
+const UNIT = { box: 'box', pcs: 'pcs', sqft: 'sq ft' };
+
+let isAdmin = false;
+let myRoom = null;            // the showroom picked on this phone
+let roomShown = 'all';        // an admin can look at all showrooms or one
+let orders = [];
+let items = [];
+let trucks = [];
+let loadedAt = 0;
+let checked = new Set();
+let clientFilter = 'open';
+let clientQuery = '';
+
+// ---------- numbers and words ----------
+
+const num = (n, d = 2) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: d });
+function boxesOf(it) {
+  const q = Number(it.qty) || 0;
+  if (it.unit === 'box') return q;
+  if (it.unit === 'sqft' && Number(it.box_sqft) > 0) return q / Number(it.box_sqft);
+  if (it.unit === 'pcs' && Number(it.pcs_per_box) > 0) return q / Number(it.pcs_per_box);
+  return null;
+}
+function kgOf(it) { const b = boxesOf(it); return b != null && Number(it.kg_per_box) > 0 ? b * Number(it.kg_per_box) : null; }
+function weightText(kg) { return kg >= 1000 ? `${num(kg / 1000, 2)} ton` : `${num(kg, 0)} kg`; }
+function qtyText(q, unit) { return `${num(q)} ${UNIT[unit] || unit || ''}`.trim(); }
+function clientQty(it) { return it.client_qty == null ? Number(it.qty) || 0 : Number(it.client_qty) || 0; }
+// "60x120 cm" -> "4X2", the way the showroom says it
+function sizeText(s) {
+  const m = /^\s*([\d.]+)x([\d.]+)\s*cm\s*$/.exec(s || '');
+  if (!m) return s || '';
+  const [a, b] = [Number(m[1]), Number(m[2])].sort((x, y) => y - x);
+  const feet = (v) => Math.abs(v / 30 - Math.round(v / 30)) < 0.03 && v >= 30;
+  if (feet(a) && feet(b)) return `${Math.round(a / 30)}X${Math.round(b / 30)}`;
+  return `${Math.round(a * 10)}x${Math.round(b * 10)} mm`;
+}
+function totals(list) {
+  let box = 0; const other = {}; let kg = 0; let noKg = 0;
+  for (const it of list) {
+    if (it.unit === 'box') box += Number(it.qty) || 0;
+    else other[it.unit] = (other[it.unit] || 0) + (Number(it.qty) || 0);
+    const w = kgOf(it);
+    if (w == null) noKg++; else kg += w;
+  }
+  const parts = [box ? `${num(box)} box` : '', ...Object.entries(other).map(([u, q]) => qtyText(q, u))].filter(Boolean);
+  return { text: parts.join(' + ') || '0 box', box, kg, noKg };
+}
+function day(d) { return d ? new Date(d.length === 10 ? d + 'T00:00' : d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : ''; }
+function ago(d) {
+  const m = Math.round((Date.now() - new Date(d)) / 60000);
+  if (m < 60) return m <= 1 ? 'just now' : `${m} min ago`;
+  if (m < 1440) return `${Math.round(m / 60)} h ago`;
+  return day(d);
+}
+function pill(id, outline) { const s = ST[id] || { label: id, color: '#777' }; return `<span class="pill${outline ? ' out' : ''}" style="--c:${s.color}">${esc(s.label)}</span>`; }
+function roomBadge(r) { return ROOMS[r] ? `<span class="badge" style="--c:${ROOMS[r].color}">${esc(ROOMS[r].short)}</span>` : ''; }
+function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2400); }
+function truckOf(id) { return trucks.find((t) => t.id === id); }
+function itemNote(it) {
+  const t = truckOf(it.truck_id);
+  return [it.order_no && `Order ${esc(it.order_no)}`, it.status === 'not_ready' && it.ready_by && `Ready by ${day(it.ready_by)}`,
+    it.status === 'loaded' && t && `Truck ${esc(t.truck_no)}${t.eta ? `, arrives ${day(t.eta)}` : ''}`].filter(Boolean).join(' · ');
+}
+
+// ---------- clients: one per approved quotation; older Loading items are grouped by client name ----------
+
+function clientKey(it) {
+  if (it.dispatch_id) return `d${it.dispatch_id}`;
+  if ((it.client || '').trim()) return `n${it.showroom}|${it.client.trim().toLowerCase()}`;
+  return null;
+}
+function clients() {
+  const map = new Map();
+  for (const o of orders) map.set(`d${o.id}`, { key: `d${o.id}`, order: o, name: o.client, room: o.showroom, items: [], updated: o.updated_at });
+  for (const it of items) {
+    const k = clientKey(it);
+    if (!k) continue;
+    if (!map.has(k)) {
+      if (k[0] === 'd') continue;     // its order is in another showroom
+      map.set(k, { key: k, order: null, name: it.client.trim(), room: it.showroom, items: [], updated: it.updated_at });
+    }
+    const c = map.get(k);
+    c.items.push(it);
+    if (it.updated_at > c.updated) c.updated = it.updated_at;
+  }
+  for (const c of map.values()) {
+    c.done = c.items.filter((i) => IN_HAND.has(i.status)).length;
+    c.delivered = c.items.filter((i) => i.status === 'delivered').length;
+    c.closed = c.order?.status === 'done' || (c.items.length > 0 && c.delivered === c.items.length);
+    c.stage = c.items.length ? STATUS.find((s) => c.items.some((i) => i.status === s.id))?.id : 'to_order';
+  }
+  return [...map.values()].filter((c) => roomShown === 'all' || c.room === roomShown);
+}
+function shownItems() { return items.filter((i) => roomShown === 'all' || i.showroom === roomShown); }
+
+// ---------- loading ----------
+
+function roomsShown() { return roomShown === 'all' ? Object.keys(ROOMS) : [roomShown]; }
+
+async function load(force) {
+  if (!force && Date.now() - loadedAt < 15000) return true;
+  $('loading').hidden = false;
+  const since = new Date(Date.now() - 120 * 864e5).toISOString();
+  const rooms = isAdmin ? Object.keys(ROOMS) : [myRoom];
+  const [o, i, t] = await Promise.all([
+    db.from('dispatch_orders').select('*').in('showroom', rooms).or(`status.eq.open,updated_at.gt.${since}`).order('approved_at', { ascending: false }).limit(1000),
+    db.from('loading_items').select('*').in('showroom', rooms).or(`status.neq.delivered,updated_at.gt.${since}`).order('created_at').limit(5000),
+    db.from('loading_trucks').select('id, truck_no, transporter, eta, arrived, loaded_on').in('showroom', rooms).order('created_at', { ascending: false }).limit(300),
+  ]);
+  $('loading').hidden = true;
+  if (o.error || i.error) { toast('Could not load. Check your internet.'); return false; }
+  orders = o.data || []; items = i.data || []; trucks = t.data || [];
+  loadedAt = Date.now();
+  return true;
+}
+
+// ---------- screens ----------
+
+const VIEWS = ['v-login', 'v-room', 'v-dashboard', 'v-clients', 'v-client', 'v-ready'];
+function showView(id) {
+  VIEWS.forEach((v) => ($(v).hidden = v !== id));
+  const inside = id !== 'v-login' && id !== 'v-room';
+  $('tabs').hidden = !inside;
+  $('rooms').hidden = !inside || !isAdmin;
+  $('back').hidden = id !== 'v-client';
+  document.querySelectorAll('#tabs [data-tab]').forEach((a) => a.classList.toggle('on', `v-${a.dataset.tab}` === id || (id === 'v-client' && a.dataset.tab === 'clients')));
+}
+
+function renderRooms() {
+  const opts = [['all', 'All showrooms', '#032d60'], ...Object.entries(ROOMS).map(([k, r]) => [k, r.name, r.color])];
+  $('rooms').innerHTML = opts.map(([k, n, c]) => `<button type="button" data-room="${k}" class="${roomShown === k ? 'on' : ''}"><span class="dot" style="background:${c}"></span>${esc(n)}</button>`).join('');
+}
+$('rooms').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-room]');
+  if (!b) return;
+  roomShown = b.dataset.room;
+  checked.clear();
+  renderRooms();
+  route();
+});
+
+async function route() {
+  const h = location.hash.slice(2) || 'dashboard';
+  const [page, arg] = h.split('/');
+  window.scrollTo(0, 0);
+  if (page === 'client') { showView('v-client'); await load(); return renderClient(decodeURIComponent(arg || '')); }
+  if (page === 'clients') { showView('v-clients'); if (arg) clientFilter = arg; await load(); return renderClients(); }
+  if (page === 'ready') { showView('v-ready'); await load(); return renderReady(); }
+  showView('v-dashboard'); await load(); renderDashboard();
+}
+window.addEventListener('hashchange', () => { checked.clear(); closeSheet(); route(); });
+$('back').addEventListener('click', () => (history.length > 1 ? history.back() : (location.hash = '#/clients')));
+
+// ---------- dashboard ----------
+
+function renderDashboard() {
+  const list = shownItems();
+  const cl = clients();
+  const open = cl.filter((c) => !c.closed);
+  const by = (ids) => list.filter((i) => ids.includes(i.status));
+  const kpi = (label, its, color, href, sub) => {
+    const t = totals(its);
+    return `<a class="kpi" href="${href}" style="--c:${color}"><small>${label}</small><b>${num(t.box, 0)}</b><span>${sub ?? `box · ${its.length} line${its.length === 1 ? '' : 's'}`}</span></a>`;
+  };
+  const readyIts = by(['ready', 'pending']);
+  const rt = totals(readyIts);
+  const title = roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name;
+  const late = list.filter((i) => i.status === 'not_ready' && i.ready_by && i.ready_by < new Date().toISOString().slice(0, 10));
+  const attention = open.filter((c) => c.items.some((i) => i.status === 'to_order') || c.items.some((i) => late.includes(i)))
+    .sort((a, b) => (a.updated > b.updated ? 1 : -1)).slice(0, 8);
+  const brands = groupBy(readyIts, (i) => i.brand || 'No brand').slice(0, 6);
+
+  $('v-dashboard').innerHTML = `
+    <div class="card"><div class="page-h"><div class="icon-sq" style="background:#0176d3">&#9638;</div>
+      <div class="grow"><div class="eyebrow">Dashboard</div><h1>${esc(title)}</h1></div>
+      <button class="btn small" type="button" data-act="refresh">&#8635; Refresh</button></div></div>
+    <div class="kpis">
+      <a class="kpi" href="#/clients/open" style="--c:#032d60"><small>Open clients</small><b>${open.length}</b><span>${cl.filter((c) => c.closed).length} done</span></a>
+      ${kpi('To order', by(['to_order']), ST.to_order.color, '#/clients/toorder')}
+      ${kpi('At factory', by(['ordered', 'not_ready']), ST.ordered.color, '#/clients/factory', `box · ${by(['not_ready']).length} not ready${late.length ? `, ${late.length} late` : ''}`)}
+      ${kpi('Ready to load', readyIts, ST.ready.color, '#/ready', `box · ${rt.kg ? weightText(rt.kg) : 'no weight'}`)}
+      ${kpi('On the way', by(['loaded']), ST.loaded.color, '#/clients/way')}
+      ${kpi('In our godown', by(['received', 'in_stock']), ST.in_stock.color, '#/clients/deliver', 'box waiting for delivery')}
+    </div>
+    <div class="grid2">
+      <div class="card"><div class="card-h"><div class="grow"><h2>${roomShown === 'all' ? 'Boxes by showroom' : 'Where the boxes are'}</h2></div></div>
+        <div class="card-b">${roomShown === 'all' ? Object.keys(ROOMS).map((r) => roomRow(r)).join('') : statusBar(list) + legend()}${roomShown === 'all' ? legend() : ''}</div></div>
+      <div class="card"><div class="card-h"><div class="grow"><h2>Ready at factory, by brand</h2></div><a class="btn small" href="#/ready">Open</a></div>
+        ${brands.length ? `<table class="tbl"><tbody>${brands.map(([b, its]) => { const t = totals(its); return `<tr class="click" data-go="#/ready"><td><b>${esc(b)}</b><span class="sub">${its.length} line${its.length === 1 ? '' : 's'}</span></td><td class="r">${esc(t.text)}</td><td class="r weight">${t.kg ? weightText(t.kg) : '–'}</td></tr>`; }).join('')}</tbody></table>`
+          : '<p class="empty">Nothing ready at the factories yet.</p>'}</div>
+    </div>
+    <div class="card" style="margin-top:12px"><div class="card-h"><div class="grow"><h2>Needs attention</h2><span class="sub">Clients with tiles still to order, or late at the factory</span></div></div>
+      ${attention.length ? clientTable(attention) : '<p class="empty">All clear. Nothing waiting to be ordered.</p>'}</div>
+    <div class="card"><div class="card-h"><div class="grow"><h2>Latest clients</h2></div><a class="btn small" href="#/clients/all">All clients</a></div>
+      ${cl.length ? clientTable(cl.sort((a, b) => (a.updated < b.updated ? 1 : -1)).slice(0, 8)) : '<p class="empty">No clients yet. In SalesDesk, open a quotation and tap "Client approved: send to Dispatch".</p>'}</div>`;
+}
+
+function groupBy(list, keyFn) {
+  const m = new Map();
+  for (const it of list) { const k = keyFn(it); if (!m.has(k)) m.set(k, []); m.get(k).push(it); }
+  return [...m.entries()].sort((a, b) => totals(b[1]).box - totals(a[1]).box);
+}
+function statusBar(list) {
+  const all = list.filter((i) => i.status !== 'delivered');
+  const sum = totals(all).box || 1;
+  return `<div class="sbar">${STATUS.filter((s) => s.id !== 'delivered').map((s) => {
+    const b = totals(all.filter((i) => i.status === s.id)).box;
+    return b ? `<i style="width:${(b / sum) * 100}%;background:${s.color}" title="${esc(s.label)}: ${num(b)} box"></i>` : '';
+  }).join('')}</div>`;
+}
+function roomRow(r) {
+  const its = items.filter((i) => i.showroom === r && i.status !== 'delivered');
+  return `<div class="room-row"><div>${roomBadge(r)}</div><div>${statusBar(its)}</div><div class="num">${num(totals(its).box, 0)} box</div></div>`;
+}
+function legend() {
+  return `<div class="legend">${STATUS.filter((s) => s.id !== 'delivered').map((s) => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('')}</div>`;
+}
+
+function clientTable(list) {
+  return `<table class="tbl stack nochk"><thead><tr><th>Client</th><th>Tiles</th><th>Progress</th><th>Next step</th><th class="r">Updated</th></tr></thead><tbody>
+    ${list.map((c) => {
+      const pct = c.items.length ? Math.round((c.done / c.items.length) * 100) : 0;
+      return `<tr class="click" data-go="#/client/${encodeURIComponent(c.key)}">
+        <td><b>${esc(c.name)}</b><span class="sub">${roomBadge(c.room)} ${c.order?.quote_no ? `Quote ${esc(c.order.quote_no)}` : c.order ? '' : 'From the Loading list'}</span></td>
+        <td data-l="Tiles">${c.items.length} · ${esc(totals(c.items.map((i) => ({ ...i, qty: clientQty(i) }))).text)}</td>
+        <td><div class="prog"><i style="width:${pct}%"></i></div><span class="sub">${c.done} of ${c.items.length} in hand</span></td>
+        <td>${c.closed ? pill('delivered', true) : c.stage ? pill(c.stage) : ''}</td>
+        <td class="r" data-l="Updated">${ago(c.updated)}</td></tr>`;
+    }).join('')}</tbody></table>`;
+}
+
+// ---------- clients list ----------
+
+const CLIENT_FILTERS = [
+  ['open', 'Open', (c) => !c.closed],
+  ['toorder', 'To order', (c) => !c.closed && c.items.some((i) => i.status === 'to_order')],
+  ['factory', 'At factory', (c) => !c.closed && c.items.some((i) => ['ordered', 'not_ready', 'ready', 'pending'].includes(i.status))],
+  ['way', 'On the way', (c) => !c.closed && c.items.some((i) => i.status === 'loaded')],
+  ['deliver', 'Ready to deliver', (c) => !c.closed && c.items.some((i) => ['received', 'in_stock'].includes(i.status))],
+  ['done', 'Done', (c) => c.closed],
+  ['all', 'All', () => true],
+];
+
+function renderClients() {
+  const f = CLIENT_FILTERS.find(([k]) => k === clientFilter) || CLIENT_FILTERS[0];
+  const words = clientQuery.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = clients().filter(f[2]).filter((c) => {
+    const hay = [c.name, c.order?.quote_no, c.order?.phone, ...c.items.map((i) => `${i.name} ${i.brand}`)].join(' ').toLowerCase();
+    return words.every((w) => hay.includes(w));
+  }).sort((a, b) => (a.updated < b.updated ? 1 : -1));
+  $('v-clients').innerHTML = `
+    <div class="card"><div class="page-h"><div class="icon-sq" style="background:#5a1ba9">&#9783;</div>
+      <div class="grow"><div class="eyebrow">Clients · ${esc(roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name)}</div><h1>${esc(f[1])} <span class="muted" style="font-weight:500">(${list.length})</span></h1></div></div>
+      <div class="toolbar"><input id="c-q" type="search" placeholder="Search client, quote no., phone or tile" value="${esc(clientQuery)}" autocomplete="off">
+        <div class="seg">${CLIENT_FILTERS.map(([k, l]) => `<button type="button" data-cf="${k}" class="${k === f[0] ? 'on' : ''}">${esc(l)}</button>`).join('')}</div></div>
+      ${list.length ? clientTable(list) : '<p class="empty">No clients here.</p>'}</div>`;
+  const q = $('c-q');
+  q.addEventListener('input', () => { clientQuery = q.value; const pos = q.selectionStart; renderClients(); $('c-q').focus(); $('c-q').setSelectionRange(pos, pos); });
+}
+
+// ---------- one client ----------
+
+function findClient(key) { return clients().find((c) => c.key === key) || null; }
+
+function renderClient(key) {
+  const c = findClient(key);
+  if (!c) { $('v-client').innerHTML = '<div class="card"><p class="empty">This client is not in this showroom\'s list, or was removed.</p></div>'; return; }
+  const o = c.order;
+  const counts = STAGES.map((s) => c.items.filter((i) => s.ids.includes(i.status)).length);
+  const all = c.items.length;
+  const kg = totals(c.items.map((i) => ({ ...i, qty: clientQty(i) }))).kg;
+  $('v-client').innerHTML = `
+    <div class="card">
+      <div class="page-h"><div class="icon-sq" style="background:${ROOMS[c.room]?.color || '#777'}">&#9787;</div>
+        <div class="grow"><div class="eyebrow">Client</div><h1>${esc(c.name)}</h1></div>
+        <div class="btn-row">
+          <button class="btn brand" type="button" data-act="status-doc">&#8681; Status for client</button>
+          ${o ? `<button class="btn" type="button" data-act="close-client">${o.status === 'done' ? 'Open again' : 'Mark client done'}</button>` : ''}
+        </div></div>
+      <div class="facts">
+        <div><small>Showroom</small>${roomBadge(c.room)}</div>
+        ${o?.quote_no ? `<div><small>Quote no.</small><b>${esc(o.quote_no)}</b></div>` : ''}
+        ${o?.phone ? `<div><small>Phone</small><b><a href="tel:${esc(o.phone)}">${esc(o.phone)}</a></b></div>` : ''}
+        ${o ? `<div><small>Approved</small><b>${day(o.approved_at)}</b></div>` : '<div><small>Source</small><b>Loading list</b></div>'}
+        <div><small>Tiles</small><b>${all}</b></div>
+        <div><small>Weight</small><b>${kg ? weightText(kg) : '–'}</b></div>
+        <div><small>In hand</small><b>${c.done} of ${all}</b></div>
+      </div>
+      <div class="path">${STAGES.map((s, k) => `<div class="${counts[k] ? (k >= 4 ? 'done' : 'has') : ''}"><b>${counts[k]}</b>${esc(s.label)}</div>`).join('')}</div>
+    </div>
+    <div class="card">
+      <div class="card-h"><div class="grow"><h2>Tiles</h2><span class="sub">Tick tiles to change many at once. Tap a tile to change its status or factory order.</span></div></div>
+      ${all ? `<table class="tbl stack"><thead><tr><th class="chk"><input type="checkbox" data-act="check-all" aria-label="Select all"></th><th>Tile</th><th class="r">Client needs</th><th class="r">Factory order</th><th>Status</th><th class="r">Weight</th></tr></thead><tbody>
+        ${c.items.map((it) => {
+          const cq = clientQty(it); const extra = Number(it.qty) - cq; const w = kgOf(it);
+          return `<tr class="click${checked.has(it.id) ? ' on' : ''}" data-item="${it.id}">
+            <td class="chk"><input type="checkbox" data-check="${it.id}"${checked.has(it.id) ? ' checked' : ''} aria-label="Select"></td>
+            <td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
+            <td class="r" data-l="Client needs">${qtyText(cq, it.unit)}</td>
+            <td class="r" data-l="Factory order">${it.status === 'in_stock' ? '<span class="muted">From our stock</span>' : `${qtyText(it.qty, it.unit)}${extra > 0 ? `<span class="sub">+${num(extra)} for our stock</span>` : ''}`}</td>
+            <td>${pill(it.status)}${itemNote(it) ? `<span class="sub">${itemNote(it)}</span>` : ''}</td>
+            <td class="r" data-l="Weight">${w != null ? `${it.kg_estimated ? '~' : ''}${weightText(w)}` : '–'}</td></tr>`;
+        }).join('')}</tbody></table>` : '<p class="empty">No tiles for this client.</p>'}
+    </div>
+    <div id="bulk" class="bulk" hidden></div>`;
+  $('v-client').dataset.key = key;
+  renderBulk();
+}
+
+function renderBulk() {
+  const b = $('bulk');
+  if (!b) return;
+  b.hidden = !checked.size;
+  b.innerHTML = `<b>${checked.size} selected</b>
+    ${['in_stock', 'to_order', 'ordered', 'ready', 'delivered'].map((s) => `<button class="btn small" type="button" data-bulk="${s}">${esc(ST[s].label)}</button>`).join('')}
+    <button class="btn small" type="button" data-act="bulk-more">More…</button>
+    <button class="btn small" type="button" data-act="uncheck">Clear</button>`;
+}
+
+async function setStatus(ids, status, extra = {}) {
+  const patch = { status, ...extra };
+  if (!['loaded', 'received', 'delivered'].includes(status)) patch.truck_id = null;
+  if (status !== 'not_ready' && !('ready_by' in extra)) patch.ready_by = null;
+  const { error } = await db.from('loading_items').update(patch).in('id', ids);
+  if (error) { toast('Could not save. Check your internet.'); return false; }
+  // "In our stock": nothing goes to the factory, so the order is just what the client needs
+  if (status === 'in_stock') {
+    const fix = items.filter((i) => ids.includes(i.id) && i.client_qty != null && Number(i.qty) > Number(i.client_qty));
+    for (const i of fix) await db.from('loading_items').update({ qty: i.client_qty }).eq('id', i.id);
+  }
+  await load(true);
+  toast(`${ids.length} tile${ids.length > 1 ? 's' : ''} marked "${ST[status].label}"`);
+  return true;
+}
+
+// ---------- sheet: one tile, or many ----------
+
+function openSheet(html) { $('sheet').innerHTML = html; $('sheet').hidden = false; $('sheet-bg').hidden = false; }
+function closeSheet() { $('sheet').hidden = true; $('sheet-bg').hidden = true; }
+$('sheet-bg').addEventListener('click', closeSheet);
+
+let sheetIds = [];
+let sheetStatus = null;
+function statusPicker(cur) {
+  return `<div class="st-pick">${STATUS.map((s) => `<button type="button" data-pick="${s.id}" style="--c:${s.color}" class="${s.id === cur ? 'on' : ''}"><i></i>${esc(s.label)}</button>`).join('')}</div>`;
+}
+
+function openItem(id) {
+  const it = items.find((i) => i.id === id);
+  if (!it) return;
+  sheetIds = [id]; sheetStatus = it.status;
+  const hist = (it.log || []).slice(-6).reverse();
+  openSheet(`<h2>${esc(it.name)}</h2><p class="muted" style="margin:0">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</p>
+    <div class="sec"><h3>Status</h3>${statusPicker(it.status)}</div>
+    <div class="sec">
+      <div class="two"><label>Client needs (${UNIT[it.unit]})<input id="s-cq" type="number" inputmode="decimal" value="${clientQty(it)}"></label>
+        <label>Factory order (${UNIT[it.unit]})<input id="s-qty" type="number" inputmode="decimal" value="${num(it.qty).replace(/,/g, '')}"></label></div>
+      <p class="muted" style="margin:-4px 0 10px;font-size:.8rem">Order more than the client needs to keep the rest in our stock. Example: client 10, factory order 30.</p>
+      <div class="two"><label>Factory order no.<input id="s-ono" value="${esc(it.order_no || '')}" placeholder="e.g. SO/1296"></label>
+        <label id="s-rb-wrap"${it.status === 'not_ready' ? '' : ' hidden'}>Ready by<input id="s-rb" type="date" value="${esc(it.ready_by || '')}"></label></div>
+      <div class="two"><label>Brand<input id="s-brand" value="${esc(it.brand || '')}"></label>
+        <label>Weight of 1 box, kg<input id="s-kg" type="number" inputmode="decimal" value="${it.kg_per_box ?? ''}"></label></div>
+      <label>Note<textarea id="s-note" rows="2">${esc(it.note || '')}</textarea></label>
+    </div>
+    <div class="btn-row"><button class="btn brand" type="button" data-act="save-item" style="flex:1">Save</button><button class="btn" type="button" data-act="close">Cancel</button></div>
+    ${hist.length ? `<div class="sec"><h3>History</h3><ul class="hist">${hist.map((h) => `<li>${day(h.at)} · ${esc(ST[h.status]?.label || h.status)}${h.by ? ` · ${esc(h.by)}` : ''}</li>`).join('')}</ul></div>` : ''}`);
+}
+
+function openMany() {
+  sheetIds = [...checked]; sheetStatus = null;
+  openSheet(`<h2>Change ${sheetIds.length} tiles</h2>
+    <div class="sec"><h3>New status</h3>${statusPicker(null)}</div>
+    <div class="sec"><div class="two"><label>Factory order no. (optional)<input id="s-ono"></label>
+      <label id="s-rb-wrap" hidden>Ready by<input id="s-rb" type="date"></label></div></div>
+    <div class="btn-row"><button class="btn brand" type="button" data-act="save-many" style="flex:1">Save</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+}
+
+$('sheet').addEventListener('click', async (e) => {
+  const p = e.target.closest('[data-pick]');
+  if (p) {
+    sheetStatus = p.dataset.pick;
+    document.querySelectorAll('#sheet [data-pick]').forEach((b) => b.classList.toggle('on', b === p));
+    $('s-rb-wrap').hidden = sheetStatus !== 'not_ready';
+    return;
+  }
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (act === 'close') return closeSheet();
+  if (act === 'save-item') {
+    const it = items.find((i) => i.id === sheetIds[0]);
+    const qty = Number($('s-qty').value), cq = Number($('s-cq').value);
+    if (!(qty > 0)) return toast('Type the factory order quantity');
+    const patch = { status: sheetStatus, qty, client_qty: cq >= 0 ? Math.min(cq, qty) : null, order_no: $('s-ono').value.trim() || null,
+      ready_by: sheetStatus === 'not_ready' ? $('s-rb').value || null : null, note: $('s-note').value.trim() || null,
+      brand: $('s-brand').value.trim() || it.brand, kg_per_box: Number($('s-kg').value) > 0 ? Number($('s-kg').value) : it.kg_per_box };
+    if (Number($('s-kg').value) > 0 && Number($('s-kg').value) !== Number(it.kg_per_box)) patch.kg_estimated = false;
+    if (cq > qty) return toast('The factory order cannot be less than what the client needs');
+    if (!['loaded', 'received', 'delivered'].includes(sheetStatus)) patch.truck_id = null;
+    e.target.disabled = true;
+    const { error } = await db.from('loading_items').update(patch).eq('id', it.id);
+    e.target.disabled = false;
+    if (error) return toast('Could not save. Check your internet.');
+    closeSheet(); await load(true); toast('Saved'); route();
+  }
+  if (act === 'save-many') {
+    if (!sheetStatus) return toast('Pick a status');
+    const extra = {};
+    if ($('s-ono').value.trim()) extra.order_no = $('s-ono').value.trim();
+    if (sheetStatus === 'not_ready') extra.ready_by = $('s-rb').value || null;
+    e.target.disabled = true;
+    const ok = await setStatus(sheetIds, sheetStatus, extra);
+    e.target.disabled = false;
+    if (ok) { checked.clear(); closeSheet(); route(); }
+  }
+});
+
+// ---------- clicks on the pages ----------
+
+document.addEventListener('click', async (e) => {
+  if (e.target.closest('#sheet')) return;
+  const chk = e.target.closest('[data-check]');
+  if (chk) {
+    const id = Number(chk.dataset.check);
+    if (chk.checked) checked.add(id); else checked.delete(id);
+    chk.closest('tr').classList.toggle('on', chk.checked);
+    return renderBulk();
+  }
+  const go = e.target.closest('[data-go]');
+  if (go && !e.target.closest('a, button, input')) { location.hash = go.dataset.go; return; }
+  const row = e.target.closest('tr[data-item]');
+  if (row && !e.target.closest('td.chk')) return openItem(Number(row.dataset.item));
+  const bulk = e.target.closest('[data-bulk]');
+  if (bulk) { bulk.disabled = true; if (await setStatus([...checked], bulk.dataset.bulk)) { checked.clear(); route(); } return; }
+  const cf = e.target.closest('[data-cf]');
+  if (cf) { clientFilter = cf.dataset.cf; history.replaceState(null, '', `#/clients/${clientFilter}`); return renderClients(); }
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (!act) return;
+  if (act === 'refresh') { await load(true); route(); }
+  if (act === 'check-all') {
+    const c = findClient($('v-client').dataset.key);
+    if (e.target.checked) c.items.forEach((i) => checked.add(i.id)); else checked.clear();
+    renderClient(c.key);
+  }
+  if (act === 'uncheck') { checked.clear(); renderClient($('v-client').dataset.key); }
+  if (act === 'bulk-more') openMany();
+  if (act === 'close-client') {
+    const c = findClient($('v-client').dataset.key);
+    const { error } = await db.from('dispatch_orders').update({ status: c.order.status === 'done' ? 'open' : 'done' }).eq('id', c.order.id);
+    if (error) return toast('Could not save. Check your internet.');
+    await load(true); renderClient(c.key); toast(c.order.status === 'done' ? 'Opened again' : 'Client marked done');
+  }
+  if (act === 'status-doc') openStatusDoc();
+  if (act === 'ready-doc') makeReadyDoc(e.target.closest('[data-act]').dataset.kind);
+  if (act === 'make-status') makeStatusDoc(e.target.closest('[data-act]').dataset.kind);
+});
+
+// ---------- ready to load, brand-wise ----------
+
+function readyItems() { return shownItems().filter((i) => i.status === 'ready' || i.status === 'pending'); }
+
+function renderReady() {
+  const list = readyItems();
+  const groups = groupBy(list, (i) => i.brand || 'No brand');
+  const all = totals(list);
+  $('v-ready').innerHTML = `
+    <div class="card"><div class="page-h"><div class="icon-sq" style="background:#2e844a">&#9951;</div>
+      <div class="grow"><div class="eyebrow">Ready to load · ${esc(roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name)}</div><h1>Material ready at the factories</h1></div>
+      <div class="btn-row"><button class="btn brand" type="button" data-act="ready-doc" data-kind="pdf">&#8681; PDF</button><button class="btn" type="button" data-act="ready-doc" data-kind="png">Picture</button></div></div></div>
+    <div class="total-bar"><span>Total</span><b>${esc(all.text)}</b><span class="weight">${all.kg ? `about ${weightText(all.kg)}` : ''}</span>
+      <span class="muted">${groups.length} brand${groups.length === 1 ? '' : 's'}${all.noKg ? ` · ${all.noKg} without weight` : ''}</span></div>
+    ${groups.length ? groups.map(([b, its]) => { const t = totals(its); return `<div class="card bgroup">
+      <div class="card-h"><div class="grow"><b>${esc(b)}</b><span class="sub">${its.length} line${its.length === 1 ? '' : 's'}</span></div><span>${esc(t.text)}</span><span class="weight">${t.kg ? weightText(t.kg) : ''}</span></div>
+      <table class="tbl stack nochk"><thead><tr><th>Tile</th><th>For</th><th class="r">Qty</th><th>Status</th><th class="r">Weight</th></tr></thead><tbody>
+      ${its.map((it) => `<tr data-item="${it.id}" class="click"><td><b>${esc(it.name)}</b><span class="sub">${esc([sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
+        <td data-l="For">${esc(it.client || 'Our stock')} ${roomShown === 'all' ? roomBadge(it.showroom) : ''}</td>
+        <td class="r" data-l="Qty">${qtyText(it.qty, it.unit)}</td><td>${pill(it.status)}</td>
+        <td class="r" data-l="Weight">${kgOf(it) != null ? `${it.kg_estimated ? '~' : ''}${weightText(kgOf(it))}` : '–'}</td></tr>`).join('')}</tbody></table></div>`; }).join('')
+      : '<div class="card"><p class="empty">Nothing is marked ready at the factories. Mark tiles "Ready at factory" on a client\'s page.</p></div>'}
+    <p class="muted">To put ready tiles on a truck, use the Loading tab in SalesDesk.</p>`;
+}
+
+// ---------- pictures and PDFs (drawn on a page-sized canvas; the PDF holds the page pictures) ----------
+
+const PW = 1240, PH = 1754, M = 70;
+const img = (src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+
+// cols: [{ h, w, align }]; rows: { group, sub } | { cells: [text | [bold, small]], color? }
+async function drawPages({ room, title, lines, cols, rows, foot }) {
+  await document.fonts?.ready;
+  const logo = ROOMS[room] ? await img(ROOMS[room].logo) : null;
+  const pages = [];
+  let c, x, y;
+  const F = (w, s) => `${w} ${s}px Inter, Arial, sans-serif`;
+  const fit = (t, w) => { t = String(t ?? ''); if (x.measureText(t).width <= w) return t; while (t && x.measureText(t + '…').width > w) t = t.slice(0, -1); return t + '…'; };
+  const head = () => {
+    c = document.createElement('canvas'); c.width = PW; c.height = PH; x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, PW, PH);
+    x.fillStyle = '#032d60'; x.fillRect(0, 0, PW, 12);
+    let lx = M;
+    if (logo) { const h = 90, w = h * logo.width / logo.height; x.drawImage(logo, M, 44, w, h); lx = M + w + 24; }
+    x.fillStyle = '#181818'; x.font = F(700, 40); x.fillText(title, lx, 92);
+    x.font = F(400, 22); x.fillStyle = '#5c5c5c'; x.fillText(ROOMS[room]?.name || 'All showrooms', lx, 126);
+    y = 170;
+    if (!pages.length) for (const l of lines) { x.font = F(l.bold ? 600 : 400, l.size || 24); x.fillStyle = l.color || '#181818'; x.fillText(l.text, M, y); y += (l.size || 24) + 14; }
+    y += 6;
+    x.fillStyle = '#f3f6fa'; x.fillRect(M, y, PW - 2 * M, 44);
+    x.font = F(600, 18); x.fillStyle = '#5c5c5c';
+    let cx = M + 12;
+    for (const col of cols) { x.textAlign = col.align === 'r' ? 'right' : 'left'; x.fillText(col.h.toUpperCase(), col.align === 'r' ? cx + col.w - 24 : cx, y + 29); cx += col.w; }
+    x.textAlign = 'left';
+    y += 44;
+    pages.push(c);
+  };
+  head();
+  for (const r of rows) {
+    const h = r.group ? 56 : 66;
+    if (y + h > PH - 90) head();
+    if (r.group) {
+      x.fillStyle = '#eef4ff'; x.fillRect(M, y + 8, PW - 2 * M, 44);
+      x.font = F(700, 22); x.fillStyle = '#032d60'; x.fillText(r.group, M + 12, y + 38);
+      if (r.sub) { x.font = F(600, 20); x.textAlign = 'right'; x.fillText(r.sub, PW - M - 12, y + 38); x.textAlign = 'left'; }
+      y += h; continue;
+    }
+    let cx = M + 12;
+    r.cells.forEach((cell, k) => {
+      const col = cols[k]; const [a, b] = Array.isArray(cell) ? cell : [cell, ''];
+      const right = col.align === 'r'; const tx = right ? cx + col.w - 24 : cx;
+      x.textAlign = right ? 'right' : 'left';
+      if (col.pill && a) {
+        x.font = F(600, 18); const w = Math.min(x.measureText(a).width + 26, col.w - 16);
+        x.fillStyle = r.color || '#0176d3'; roundRect(x, cx, y + 14, w, 32, 16); x.fill();
+        x.fillStyle = '#fff'; x.fillText(fit(a, w - 24), cx + 13, y + 37);
+        if (b) { x.font = F(400, 16); x.fillStyle = '#5c5c5c'; x.fillText(fit(b, col.w - 16), cx, y + 62); }
+      } else {
+        x.font = F(b ? 600 : 400, 21); x.fillStyle = '#181818'; x.fillText(fit(a, col.w - 20), tx, y + (b ? 32 : 40));
+        if (b) { x.font = F(400, 17); x.fillStyle = '#5c5c5c'; x.fillText(fit(b, col.w - 20), tx, y + 56); }
+      }
+      x.textAlign = 'left';
+      cx += col.w;
+    });
+    x.strokeStyle = '#e5e5e5'; x.lineWidth = 1; x.beginPath(); x.moveTo(M, y + h + 6); x.lineTo(PW - M, y + h + 6); x.stroke();
+    y += h + 8;
+  }
+  pages.forEach((p, i) => {
+    const g = p.getContext('2d');
+    g.font = F(400, 17); g.fillStyle = '#8a8a8a';
+    g.fillText(foot, M, PH - 40);
+    g.textAlign = 'right'; g.fillText(`Page ${i + 1} of ${pages.length}`, PW - M, PH - 40); g.textAlign = 'left';
+  });
+  return pages;
+}
+function roundRect(x, l, t, w, h, r) { x.beginPath(); x.moveTo(l + r, t); x.arcTo(l + w, t, l + w, t + h, r); x.arcTo(l + w, t + h, l, t + h, r); x.arcTo(l, t + h, l, t, r); x.arcTo(l, t, l + w, t, r); x.closePath(); }
+
+async function deliver(pages, name, kind) {
+  const files = [];
+  if (kind === 'pdf') {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit: 'pt', format: 'a4' });
+    pages.forEach((p, i) => { if (i) doc.addPage(); doc.addImage(p.toDataURL('image/jpeg', 0.9), 'JPEG', 0, 0, 595.28, 841.89); });
+    files.push(new File([doc.output('blob')], `${name}.pdf`, { type: 'application/pdf' }));
+  } else {
+    for (const [i, p] of pages.entries()) {
+      const blob = await new Promise((ok) => p.toBlob(ok, 'image/jpeg', 0.92));
+      files.push(new File([blob], `${name}${pages.length > 1 ? `-page-${i + 1}` : ''}.jpg`, { type: 'image/jpeg' }));
+    }
+  }
+  const phone = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  if (phone && navigator.canShare?.({ files })) {
+    try { await navigator.share({ files, title: name }); return; } catch (err) { if (err?.name === 'AbortError') return; }
+  }
+  for (const f of files) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+}
+const today = () => new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+const fileName = (s) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-');
+
+function openStatusDoc() {
+  openSheet(`<h2>Status for the client</h2><p class="muted">Shows each tile, the boxes the client ordered and where it is now. Factory orders for our own stock are not shown.</p>
+    <div class="sec"><label style="display:flex;gap:10px;align-items:center;color:var(--ink);font-size:.95rem"><input id="d-brand" type="checkbox" style="width:20px;height:20px"> Show brand names</label></div>
+    <div class="btn-row"><button class="btn brand" type="button" data-act="make-status" data-kind="pdf" style="flex:1">PDF</button>
+      <button class="btn" type="button" data-act="make-status" data-kind="png" style="flex:1">Picture (for WhatsApp)</button></div>`);
+}
+$('sheet').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-act="make-status"]');
+  if (b) makeStatusDoc(b.dataset.kind);
+});
+
+async function makeStatusDoc(kind) {
+  const c = findClient($('v-client').dataset.key);
+  if (!c) return;
+  const brand = $('d-brand')?.checked;
+  closeSheet(); toast('Making it…');
+  const ready = c.items.filter((i) => IN_HAND.has(i.status)).length;
+  const pages = await drawPages({
+    room: c.room, title: 'Order status',
+    lines: [{ text: c.name, bold: true, size: 30 }, { text: [c.order?.quote_no && `Quotation ${c.order.quote_no}`, `Status on ${today()}`].filter(Boolean).join('   ·   '), color: '#5c5c5c' },
+      { text: `${ready} of ${c.items.length} tiles ready with us or delivered`, color: '#2e844a', bold: true }],
+    cols: [{ h: 'No.', w: 70 }, { h: 'Tile', w: 470 }, { h: 'Quantity', w: 180, align: 'r' }, { h: 'Status', w: 380, pill: true }],
+    rows: c.items.map((it, i) => {
+      const t = truckOf(it.truck_id);
+      const when = it.status === 'not_ready' && it.ready_by ? `Expected ready by ${day(it.ready_by)}` : it.status === 'loaded' && t?.eta ? `Expected here by ${day(t.eta)}` : '';
+      return { cells: [String(i + 1), [it.name, [brand && it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · ')], qtyText(clientQty(it), it.unit), [ST[it.status].client, when]], color: ST[it.status].color };
+    }),
+    foot: `${ROOMS[c.room]?.name || ''} · ${today()}`,
+  });
+  await deliver(pages, `${fileName(c.name)}-tile-status`, kind);
+}
+
+async function makeReadyDoc(kind) {
+  const list = readyItems();
+  if (!list.length) return toast('Nothing ready to put in the list');
+  toast('Making it…');
+  const groups = groupBy(list, (i) => i.brand || 'No brand');
+  const all = totals(list);
+  const rows = [];
+  for (const [b, its] of groups) {
+    const t = totals(its);
+    rows.push({ group: b, sub: `${t.text}${t.kg ? `  ·  ${weightText(t.kg)}` : ''}` });
+    for (const it of its) rows.push({ cells: [[it.name, [sizeText(it.size), it.finish].filter(Boolean).join(' · ')], it.client || 'Our stock', qtyText(it.qty, it.unit), kgOf(it) != null ? `${it.kg_estimated ? '~' : ''}${weightText(kgOf(it))}` : '–'] });
+  }
+  const pages = await drawPages({
+    room: roomShown, title: 'Ready to load',
+    lines: [{ text: `${today()}   ·   ${groups.length} brands`, color: '#5c5c5c' }, { text: `Total ${all.text}${all.kg ? `   ·   about ${weightText(all.kg)}` : ''}`, bold: true, size: 28 }],
+    cols: [{ h: 'Tile', w: 500 }, { h: 'For', w: 300 }, { h: 'Qty', w: 150, align: 'r' }, { h: 'Weight', w: 150, align: 'r' }],
+    rows, foot: `DispatchDesk by Garg · ${today()}`,
+  });
+  await deliver(pages, `Ready-to-load-${fileName(today())}`, kind);
+}
+
+// ---------- signing in and the showroom ----------
+
+function showLogin() { $('who').textContent = ''; $('logout').hidden = true; showView('v-login'); }
+
+$('login-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  $('login-error').hidden = true;
+  const { error } = await db.auth.signInWithPassword({ email: e.target.email.value.trim().toLowerCase(), password: e.target.password.value });
+  if (error) { $('login-error').textContent = 'Wrong email or password.'; $('login-error').hidden = false; return; }
+  start();
+});
+$('logout').addEventListener('click', async () => { await db.auth.signOut(); showLogin(); });
+
+function pickRoom() {
+  showView('v-room');
+  $('room-pick').innerHTML = Object.entries(ROOMS).map(([k, r]) => `<button type="button" data-myroom="${k}"><img src="${r.logo}" alt="">${esc(r.name)}</button>`).join('');
+}
+$('room-pick').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-myroom]');
+  if (!b) return;
+  try { localStorage.setItem(ROOM_KEY, b.dataset.myroom); } catch { /* private mode */ }
+  start();
+});
+
+async function start() {
+  const { data: { session } } = await db.auth.getSession();
+  if (!session) return showLogin();
+  $('who').textContent = session.user.email;
+  $('logout').hidden = false;
+  try { myRoom = localStorage.getItem(ROOM_KEY); } catch { myRoom = null; }
+  if (!ROOMS[myRoom]) return pickRoom();
+  const [{ data: admin }] = await Promise.all([db.rpc('is_admin'), db.rpc('set_my_showroom', { p_showroom: myRoom })]);
+  isAdmin = admin === true;
+  roomShown = isAdmin ? 'all' : myRoom;
+  if (!isAdmin) $('who').textContent = `${ROOMS[myRoom].name} · ${session.user.email}`;
+  renderRooms();
+  // SalesDesk opens dispatch/?client=12 after sending a quotation
+  const sent = new URLSearchParams(location.search).get('client');
+  if (sent) { history.replaceState(null, '', `./#/client/d${Number(sent)}`); }
+  route();
+}
+start();
