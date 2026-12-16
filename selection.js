@@ -167,9 +167,17 @@ function shownBoxes(it) {
   return it.kind === 'other' && otherPerBox(it) ? it.boxes : '';
 }
 
-// discount in %, 0 to 100
+const clampPct = (v) => Math.min(100, Math.max(0, Number(v) || 0));
+
+// the extra discount given on top of the item's own discount, in % (Kirti 2026-12-16):
+// 100 with 5% -> 95, then 5% extra -> 90.25
+function disc2Of(it) {
+  return clampPct(it.disc2);
+}
+
+// the whole discount in %, 0 to 100: the item's own discount and the extra discount on top of it
 function discOf(it) {
-  return Math.min(100, Math.max(0, Number(it.disc) || 0));
+  return 100 - (100 - clampPct(it.disc)) * (1 - disc2Of(it) / 100);
 }
 
 // the net rate after discount (per sq ft for tiles, per piece or unit for the rest), as shown in the box
@@ -182,13 +190,18 @@ function netShown(it) {
 function setNet(it, v) {
   const rate = Number(it.rate) || 0, n = Number(v);
   if (!rate || v === '' || !(n >= 0)) return setDisc(it, '');
-  const on = it.kind === 'fit' && it.base === 'nrp' ? (Number(it.nrp) || rate) : rate;
-  const d = Math.min(100, Math.max(0, (1 - n / on) * 100));
+  const on = (it.kind === 'fit' && it.base === 'nrp' ? (Number(it.nrp) || rate) : rate) * (1 - disc2Of(it) / 100);
+  const d = on ? Math.min(100, Math.max(0, (1 - n / on) * 100)) : 0;
   setDisc(it, d > 0.000001 ? d : '');
 }
 
 // a discount for its box: 12.7000001 -> 12.7
 const discField = (v) => (v === '' || v == null ? '' : Math.round(Number(v) * 100) / 100);
+
+// the extra discount box, beside the item's own discount
+function disc2Html(it) {
+  return `<label class="disc">Extra disc. %<input data-f="disc2" type="number" inputmode="decimal" value="${esc(discField(it.disc2))}" placeholder="0"></label>`;
+}
 
 function netHtml(it, label) {
   return `<label class="net">${label}<input data-f="net" type="number" inputmode="decimal" value="${esc(netShown(it))}" placeholder="—"></label>`;
@@ -208,7 +221,7 @@ function fitItem(f) {
   const it = { kind: 'fit', fid: f.id, brand: f.brand, code: f.code, name: f.name, pdfName: f.name, role: 'Fitting',
     category: f.category, thumb_path: f.thumb_path, image_path: f.image_path, qty: 1, unit: 'Pcs', rate: Number(f.mrp) || '',
     nrp: f.nrp == null ? null : Number(f.nrp), clp: f.clp_pct == null ? null : Number(f.clp_pct),
-    hvr: f.hvr_pct == null ? null : Number(f.hvr_pct), base: 'mrp', disc: '', nrpDisc: '' };
+    hvr: f.hvr_pct == null ? null : Number(f.hvr_pct), base: 'mrp', disc: '', nrpDisc: '', disc2: sel.data.disc2All || '' };
   setDisc(it, sel.data.discAll || '');
   return it;
 }
@@ -442,6 +455,7 @@ function renderSelection() {
     .map(([id, r]) => `<option value="${id}"${id === roomOf(sel) ? ' selected' : ''}>${esc(r.name)}</option>`).join('');
   $('sel-labour').value = d.labour || '';
   $('sel-disc-all').value = d.discAll || '';
+  $('sel-disc2-all').value = d.disc2All || '';
   $('sel-notes').value = d.notes || '';
   $('sel-gst').value = d.gst || 'in';
   $('sel-gst-rate').value = d.gstRate || 18;
@@ -512,6 +526,7 @@ function itemCard(it, ii) {
       <div class="qty-row q-only">
         ${it.nrp ? `<label>Discount on<select data-f="base"><option value="mrp"${onNrp ? '' : ' selected'}>MRP</option><option value="nrp"${onNrp ? ' selected' : ''}>NRP ₹${money(it.nrp)}</option></select></label>` : ''}
         <label class="disc">Discount %<input data-f="${onNrp ? 'nrpDisc' : 'disc'}" type="number" inputmode="decimal" value="${esc(discField(onNrp ? it.nrpDisc : it.disc))}" placeholder="0"></label>
+        ${disc2Html(it)}
         ${netHtml(it, 'Net ₹ each')}
       </div>
       ${it.clp != null || it.hvr != null ? `<div class="fit-btns q-only">${it.clp != null ? `<button type="button" class="ghost small" data-act="fit-clp">CLP ${pct(it.clp)}</button>` : ''}${it.hvr != null ? `<button type="button" class="ghost small" data-act="fit-hvr">HVR ${pct(it.hvr)}</button>` : ''}</div>` : ''}
@@ -548,7 +563,7 @@ function itemCard(it, ii) {
         <label>Brand (needed for dispatch)<input data-f="brand" value="${esc(it.brand || '')}" placeholder="e.g. Itaca"></label>
         <label>Weight of 1 box, kg<input data-f="kgBox" type="number" inputmode="decimal" value="${esc(it.kgBox ?? '')}" placeholder="e.g. 32"></label>
       </div>`}
-      <div class="qty-row q-only"><label class="disc">Discount %<input data-f="disc" type="number" inputmode="decimal" value="${esc(discField(it.disc))}" placeholder="0"></label>${netHtml(it, 'Net rate ₹')}</div>
+      <div class="qty-row q-only"><label class="disc">Discount %<input data-f="disc" type="number" inputmode="decimal" value="${esc(discField(it.disc))}" placeholder="0"></label>${disc2Html(it)}${netHtml(it, 'Net rate ₹')}</div>
       <div class="muted amount"><span class="q-only">Amount: ₹${money(amountOf(it))}</span></div>
       <button type="button" class="ghost small del-end" data-act="del-item">Delete this product</button>
     </div>`;
@@ -569,7 +584,7 @@ function itemCard(it, ii) {
       <label>Boxes<input data-f="boxes" type="number" inputmode="numeric" value="${esc(it.boxes)}"></label>
       <label class="q-only">Rate ₹/sq ft<input data-f="rate" type="number" inputmode="decimal" value="${esc(it.rate)}"></label>
     </div>
-    <div class="qty-row q-only"><label class="disc">Discount %<input data-f="disc" type="number" inputmode="decimal" value="${esc(discField(it.disc))}" placeholder="0"></label>${netHtml(it, 'Net ₹/sq ft')}</div>
+    <div class="qty-row q-only"><label class="disc">Discount %<input data-f="disc" type="number" inputmode="decimal" value="${esc(discField(it.disc))}" placeholder="0"></label>${disc2Html(it)}${netHtml(it, 'Net ₹/sq ft')}</div>
     ${packingKnown(it) ? '' : `<div class="qty-row"><label>Pieces in 1 box<input data-f="pcs" type="number" inputmode="numeric" value="${esc(pcsOf(it) || '')}"></label><span class="muted pcs-note">Not in the price list, please check with the box</span></div>`}
     <div class="muted amount">${boxSqftOf(it) ? `${boxSqftOf(it)} sq ft per box (charged)` : ''}<span class="q-only">${boxSqftOf(it) ? ' · ' : ''}Amount: ₹${money(amountOf(it))}</span></div>
     <button type="button" class="ghost small del-end" data-act="del-item">Delete this product</button>
@@ -625,7 +640,7 @@ $('sel-areas').addEventListener('input', (e) => {
   if (f === 'area-name') a.name = v;
   else if (it && f === 'pdfName') it.pdfName = v;
   else if (it && (f === 'desc' || f === 'size' || f === 'brand' || f === 'kgBox')) it[f] = v;
-  else if (it && (f === 'rate' || f === 'qty' || f === 'disc')) { it[f] = v; if (f === 'rate' && it.base === 'nrp') it.disc = nrpDisc(it); }
+  else if (it && (f === 'rate' || f === 'qty' || f === 'disc' || f === 'disc2')) { it[f] = v; if (f === 'rate' && it.base === 'nrp') it.disc = nrpDisc(it); }
   else if (it && f === 'nrpDisc') setDisc(it, v);
   else if (it && f === 'net') setNet(it, v);
   else return;
@@ -688,7 +703,7 @@ $('sel-areas').addEventListener('click', (e) => {
     sel.data.areas.splice(ai, 1);
     if (target >= ai) target = Math.max(0, target - 1);
   } else if (act === 'del-item') a.items.splice(Number(itemEl.dataset.item), 1);
-  else if (act === 'add-other') { target = ai; a.items.push({ kind: 'other', desc: '', role: 'Other', size: '', qty: '', unit: 'Pcs', rate: '', photo: null, disc: sel.data.discAll || '' }); }
+  else if (act === 'add-other') { target = ai; a.items.push({ kind: 'other', desc: '', role: 'Other', size: '', qty: '', unit: 'Pcs', rate: '', photo: null, disc: sel.data.discAll || '', disc2: sel.data.disc2All || '' }); }
   else if (act === 'add-tile') { target = ai; return startPicking(ai); }
   else if (act === 'other-kind') {
     // a product typed in by hand goes in the Tiles table or the Bathroom fittings table
@@ -871,6 +886,18 @@ $('sel-disc-apply').addEventListener('click', () => {
   renderSelection();
   changed(true);
   flash(d ? `${d}% discount put on all ${items.length} items` : 'Discount taken off all items');
+});
+// the same extra discount on top of every item's own discount
+$('sel-disc2-apply').addEventListener('click', () => {
+  const v = $('sel-disc2-all').value.trim();
+  const d = clampPct(v);
+  const items = sel.data.areas.flatMap((a) => a.items);
+  if (!items.length) return alert('Add products first.');
+  sel.data.disc2All = v;
+  items.forEach((it) => (it.disc2 = d || ''));
+  renderSelection();
+  changed(true);
+  flash(d ? `${d}% extra discount put on all ${items.length} items` : 'Extra discount taken off all items');
 });
 // admins give one Sales Executive access to this quotation or selection, or take it away
 async function renderShares() {
@@ -1243,7 +1270,7 @@ async function fillSavedPhotos(list, stillShown) {
 // a product line made from a product added by hand before
 function savedItem(p, photo) {
   return { kind: 'other', desc: p.name, role: p.role || 'Other', size: p.size || '', qty: '', unit: p.unit || 'Pcs', rate: p.rate ?? '',
-    photo: photo || null, disc: sel.data.discAll || '', pcs: p.pcs ?? '', boxSqft: p.box_sqft ?? '', boxes: '', ...(p.brand ? { brand: p.brand } : {}) };
+    photo: photo || null, disc: sel.data.discAll || '', disc2: sel.data.disc2All || '', pcs: p.pcs ?? '', boxSqft: p.box_sqft ?? '', boxes: '', ...(p.brand ? { brand: p.brand } : {}) };
 }
 
 // the product lines typed by hand: "+ Product not in the app", and fittings put in a quote without a match
@@ -1390,7 +1417,7 @@ window.pickFit = async function (id) {
 };
 
 function tileItem(t, offers, role) {
-  const it = { kind: 'tile', ...t, offers: sortOffers(offers), pick: 0, role, sqft: '', boxes: '', code: null, disc: sel.data.discAll || '' };
+  const it = { kind: 'tile', ...t, offers: sortOffers(offers), pick: 0, role, sqft: '', boxes: '', code: null, disc: sel.data.discAll || '', disc2: sel.data.disc2All || '' };
   it.rate = Math.round(Number(offerOf(it).selling_price) || 0) || '';
   it.pdfName = sel.data.nameStyle === 'short' ? shortName(it.name) : sel.data.nameStyle === 'code' ? (it.code = newCode()) : it.name;
   return it;
@@ -2092,7 +2119,13 @@ async function quotationPdf() {
             }
             pen(doc, 'Poppins', 'normal', 8.8, C.ink);
             const dShown = col.nrp && it.base === 'nrp' ? Number(it.nrpDisc) || 0 : d;
-            if (col.disc && dShown) doc.text(pct(dShown), col.disc.right - 6, mid + 3, { align: 'right' });
+            const d2 = disc2Of(it);
+            if (col.disc && d2) {
+              // the item's own discount, and the extra discount on top of it underneath: 5% / + 5%
+              const own = col.nrp && it.base === 'nrp' ? Number(it.nrpDisc) || 0 : Number(clampPct(it.disc));
+              doc.text(own > 0.005 ? pct(own) : '0%', col.disc.right - 6, mid - 1, { align: 'right' });
+              doc.text(`+ ${pct(d2)}`, col.disc.right - 6, mid + 8, { align: 'right' });
+            } else if (col.disc && dShown) doc.text(pct(dShown), col.disc.right - 6, mid + 3, { align: 'right' });
             if (col.offer && rate) {
               doc.text(rs(net, net % 1 ? 2 : 0), col.offer.right - 6, mid + (tile ? 0 : 3), { align: 'right' });
               if (tile) { pen(doc, 'Poppins', 'normal', 6.8, C.grey); doc.text('per sq ft', col.offer.right - 6, mid + 9, { align: 'right' }); }
