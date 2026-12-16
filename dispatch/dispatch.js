@@ -22,7 +22,7 @@ const STATUS = [
   { id: 'not_ready', label: 'Not ready at factory', color: '#ba0517', client: 'Being made at factory' },
   { id: 'ready', label: 'Ready at factory', color: '#2e844a', client: 'Ready at factory' },
   { id: 'pending', label: 'Pending for loading', color: '#a96404', client: 'Ready, loading soon' },
-  { id: 'loaded', label: 'On the way (loaded)', color: '#0b827c', client: 'On the way' },
+  { id: 'loaded', label: 'Dispatched (on truck)', color: '#0b827c', client: 'On the way' },
   { id: 'received', label: 'Received in godown', color: '#3e3e3c', client: 'Ready in our godown' },
   { id: 'in_stock', label: 'In our stock', color: '#014486', client: 'Ready in our godown' },
   { id: 'delivered', label: 'Delivered', color: '#8a8a8a', client: 'Delivered' },
@@ -156,7 +156,7 @@ async function load(force) {
   const [o, i, t] = await Promise.all([
     db.from('dispatch_orders').select('*').in('showroom', rooms).or(`status.eq.open,updated_at.gt.${since}`).order('approved_at', { ascending: false }).limit(1000),
     db.from('loading_items').select('*').in('showroom', rooms).or(`status.neq.delivered,updated_at.gt.${since}`).order('created_at').limit(5000),
-    db.from('loading_trucks').select('id, showroom, truck_no, transporter, driver_phone, eta, arrived, loaded_on').in('showroom', rooms).order('created_at', { ascending: false }).limit(300),
+    db.from('loading_trucks').select('id, showroom, truck_no, transporter, driver_phone, eta, arrived, loaded_on, note, created_at').in('showroom', rooms).order('created_at', { ascending: false }).limit(300),
   ]);
   $('loading').hidden = true;
   if (o.error || i.error) { toast('Could not load. Check your internet.'); return false; }
@@ -167,7 +167,7 @@ async function load(force) {
 
 // ---------- screens ----------
 
-const VIEWS = ['v-login', 'v-room', 'v-dashboard', 'v-clients', 'v-client', 'v-orders', 'v-items', 'v-ready'];
+const VIEWS = ['v-login', 'v-room', 'v-dashboard', 'v-clients', 'v-client', 'v-orders', 'v-items', 'v-ready', 'v-trucks'];
 function showView(id) {
   VIEWS.forEach((v) => ($(v).hidden = v !== id));
   const inside = id !== 'v-login' && id !== 'v-room';
@@ -197,6 +197,7 @@ async function route() {
   if (page === 'client') { showView('v-client'); await load(); return renderClient(decodeURIComponent(arg || '')); }
   if (page === 'clients') { showView('v-clients'); if (arg) clientFilter = arg; await load(); return renderClients(); }
   if (page === 'ready') { showView('v-ready'); await load(); return renderReady(); }
+  if (page === 'trucks') { showView('v-trucks'); await load(); return renderTrucks(); }
   if (page === 'items') { showView('v-items'); await load(); return renderItems(); }
   if (page === 'orders') { showView('v-orders'); if (arg) orderMode = arg; await load(); return renderOrders(); }
   showView('v-dashboard'); await load(); renderDashboard();
@@ -233,7 +234,7 @@ function renderDashboard() {
       ${kpi('To order', by(['to_order']), ST.to_order.color, '#/orders/order')}
       ${kpi('At factory', by(['ordered', 'not_ready']), ST.ordered.color, '#/orders/check', `box · ${by(['not_ready']).length} not ready${late.length ? `, ${late.length} late` : ''}`)}
       ${kpi('Ready to load', readyIts, ST.ready.color, '#/ready', `box · ${rt.kg ? weightText(rt.kg) : 'no weight'}`)}
-      ${kpi('On the way', by(['loaded']), ST.loaded.color, '#/clients/way')}
+      ${kpi('Dispatched', by(['loaded']), ST.loaded.color, '#/trucks', `box · ${trucks.filter((t) => !t.arrived).length} truck${trucks.filter((t) => !t.arrived).length === 1 ? '' : 's'} on the way`)}
       ${kpi('In our godown', by(['received', 'in_stock']), ST.in_stock.color, '#/clients/deliver', 'box waiting for delivery')}
     </div>
     <div class="grid2">
@@ -398,7 +399,7 @@ $('sheet').addEventListener('change', (e) => { if (e.target.id === 's-tsel') $('
 
 let sheetIds = [];
 let sheetStatus = null;
-// truck picker shown when the status is "On the way (loaded)"
+// truck picker shown when the status is "Dispatched (on truck)"
 function truckFields(cur) {
   const open = trucks.filter((t) => !t.arrived);
   return `<div id="s-truck" class="sec"${sheetStatus === 'loaded' ? '' : ' hidden'}><h3>Truck</h3>
@@ -407,7 +408,7 @@ function truckFields(cur) {
     <div id="s-tnew"${open.length ? ' hidden' : ''}>
       <div class="two"><label>Truck number<input id="s-tno" placeholder="e.g. RJ19GF9940" style="text-transform:uppercase" autocomplete="off"></label>
         <label>Transporter name<input id="s-ttr" placeholder="e.g. Manoj Cargo" autocomplete="off"></label></div>
-      <div class="two"><label>Driver phone<input id="s-tph" type="tel" inputmode="tel" autocomplete="off"></label>
+      <div class="two"><label>Driver's mobile number<input id="s-tph" type="tel" inputmode="tel" autocomplete="off"></label>
         <label>Loaded on<input id="s-tlo" type="date" value="${new Date().toISOString().slice(0, 10)}"></label></div>
       <label>Expected to reach us<input id="s-teta" type="date"></label>
     </div></div>`;
@@ -419,6 +420,7 @@ async function sheetTruck(room) {
   if (pick !== 'new') return Number(pick);
   const no = $('s-tno').value.trim().toUpperCase();
   if (!no) { toast('Type the truck number'); return false; }
+  if (!$('s-tph').value.trim()) { toast("Type the driver's mobile number"); return false; }
   const { data, error } = await db.from('loading_trucks').insert({ showroom: room, truck_no: no, transporter: $('s-ttr').value.trim() || null,
     driver_phone: $('s-tph').value.trim() || null, loaded_on: $('s-tlo').value || null, eta: $('s-teta').value || null }).select('id').single();
   if (error) { toast('Could not save the truck. Check your internet.'); return false; }
@@ -526,6 +528,15 @@ $('sheet').addEventListener('click', async (e) => {
     closeSheet(); await load(true); toast(`${ids.length} item${ids.length > 1 ? 's' : ''} deleted`); route();
     return;
   }
+  if (act === 'doc-save') return saveDoc(e.target);
+  if (act === 'truck-save') {
+    const tid = Number(e.target.dataset.t) || null;
+    e.target.disabled = true;
+    const id = await saveTruckForm(tid, roomShown === 'all' ? myRoom : roomShown);
+    e.target.disabled = false;
+    if (id) { closeSheet(); await load(true); toast('Truck saved'); route(); }
+    return;
+  }
   if (act === 'read-paste') return readPaste();
   if (act === 'apply-paste') return applyPaste(e.target);
   if (act === 'save-placed') {
@@ -577,6 +588,8 @@ document.addEventListener('click', async (e) => {
   const bulk = e.target.closest('[data-bulk]');
   if (bulk) { bulk.disabled = true; if (await setStatus([...checked], bulk.dataset.bulk)) { checked.clear(); route(); } return; }
   if (e.target.closest('[data-act="bulk-load"]')) { openMany(); sheetStatus = 'loaded'; document.querySelector('#sheet [data-pick="loaded"]')?.classList.add('on'); $('s-truck').hidden = false; return; }
+  const tf = e.target.closest('[data-tf]');
+  if (tf) { truckFilter = tf.dataset.tf; return renderTrucks(); }
   const is = e.target.closest('[data-is]');
   if (is) { itemStatus = is.dataset.is; return renderItems(); }
   const om = e.target.closest('[data-om]');
@@ -611,6 +624,14 @@ document.addEventListener('click', async (e) => {
       <div class="btn-row"><button class="btn brand" type="button" data-act="save-new" style="flex:1">Add</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
   }
   if (act === 'paste') openPaste();
+  if (act === 'doc-read') openDocRead();
+  const tid = Number(e.target.closest('[data-t]')?.dataset.t);
+  const tr = trucks.find((x) => x.id === tid);
+  if (act === 'truck-new') openSheet(`<h2>New truck</h2>${truckForm({})}<div class="btn-row"><button class="btn brand" type="button" data-act="truck-save" style="flex:1">Save</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+  if (act === 'truck-edit' && tr) { openSheet(`<h2>Truck ${esc(tr.truck_no)}</h2>${truckForm(tr)}<div class="btn-row"><button class="btn brand" type="button" data-act="truck-save" data-t="${tr.id}" style="flex:1">Save</button><button class="btn" type="button" data-act="close">Cancel</button></div>`); }
+  if (act === 'truck-share' && tr) shareText(truckTextMsg(tr));
+  if (act === 'truck-pic' && tr) truckPicture(tr);
+  if (act === 'truck-reached' && tr) truckReached(tr.id);
   if (act === 'items-delete') {
     const list = filteredItems();
     openSheet(`<h2>Delete ${list.length} item${list.length > 1 ? 's' : ''}?</h2>
@@ -1009,6 +1030,282 @@ async function makeItemsDoc(kind) {
     foot: `DispatchDesk by Garg · ${today()}`,
   });
   await deliver(pages, `All-items-${fileName(today())}`, kind);
+}
+
+// ---------- Material Dispatched: every truck and what is on it, and reading invoices / dispatch papers ----------
+
+let truckFilter = 'way';          // 'way' = not reached yet, 'reached', 'all'
+const STATE_CODES = new Set('AN AP AR AS BR CG CH DD DL DN GA GJ HP HR JH JK KA KL LA LD MH ML MN MP MZ NL OD OR PB PY RJ SK TN TR TS UK UP WB'.split(' '));
+
+function truckItems(t) { return items.filter((i) => i.truck_id === t.id); }
+function trucksShown() {
+  return trucks.filter((t) => (roomShown === 'all' || t.showroom === roomShown || truckItems(t).some((i) => i.showroom === roomShown))
+    && (truckFilter === 'all' || (truckFilter === 'way' ? !t.arrived : t.arrived)))
+    .sort((a, b) => (b.loaded_on || b.created_at || '').localeCompare(a.loaded_on || a.created_at || ''));
+}
+
+function renderTrucks() {
+  const list = trucksShown();
+  const all = totals(list.flatMap(truckItems));
+  $('v-trucks').innerHTML = `
+    <div class="card"><div class="page-h"><div class="icon-sq" style="background:#0b827c">&#9951;</div>
+      <div class="grow"><div class="eyebrow">Material Dispatched · ${esc(roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name)}</div><h1>Trucks</h1></div>
+      <div class="btn-row"><button class="btn brand" type="button" data-act="doc-read">&#128196; Add invoice / dispatch paper</button>
+        <button class="btn" type="button" data-act="truck-new">+ Truck by hand</button></div></div>
+      <div class="toolbar"><div class="seg">${[['way', 'On the way'], ['reached', 'Reached godown'], ['all', 'All']].map(([k, l]) =>
+        `<button type="button" data-tf="${k}" class="${k === truckFilter ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <p class="muted" style="margin:10px 16px">Add the factory's invoice or dispatch paper (a picture or a PDF). The app reads the vehicle number and the tiles, asks for the driver's number, and puts the tiles on that truck.</p></div>
+    ${list.length ? `<div class="total-bar"><span>${list.length} truck${list.length > 1 ? 's' : ''}</span><b>${esc(all.text)}</b><span class="weight">${all.kg ? `about ${weightText(all.kg)}` : ''}</span></div>` : ''}
+    ${list.length ? list.map((t) => truckCard(t)).join('') : '<div class="card"><p class="empty">No trucks here yet.</p></div>'}`;
+}
+
+function truckCard(t) {
+  const its = truckItems(t);
+  const tt = totals(its);
+  const groups = groupBy(its, (i) => `${i.brand || 'No brand'}|${billTo(i)}`);
+  return `<div class="card truck${t.arrived ? ' arrived' : ''}">
+    <div class="card-h"><div class="icon-sq" style="background:${t.arrived ? '#8a8a8a' : '#0b827c'}">&#9951;</div>
+      <div class="grow"><b class="truck-no">${esc(t.truck_no)}</b>
+        <span class="sub">${[t.transporter && esc(t.transporter), t.loaded_on && `loaded ${day(t.loaded_on)}`, t.arrived ? 'reached our godown' : t.eta && `arrives ${day(t.eta)}`].filter(Boolean).join(' · ')}</span>
+        <span class="sub">${t.driver_phone ? `Driver <a href="tel:${esc(t.driver_phone)}">${esc(t.driver_phone)}</a>` : '<span class="err">Driver number not added</span>'}${t.note ? ` · ${esc(t.note)}` : ''}</span></div>
+      <div class="r"><b>${esc(tt.text)}</b><span class="sub weight">${tt.kg ? weightText(tt.kg) : ''}</span><span class="sub">${groups.length} factor${groups.length === 1 ? 'y' : 'ies'}</span></div></div>
+    ${groups.map(([k, list]) => { const [brand, firm] = k.split('|'); const g = totals(list); return `<div class="tgroup"><div class="tgroup-h"><b>${esc(brand)}</b> <span class="muted">· ${esc(FIRMS[firm])}</span><span class="r">${esc(g.text)}${g.kg ? ` · ${weightText(g.kg)}` : ''}</span></div>
+      <table class="tbl stack nochk"><tbody>${list.map((it) => `<tr class="click" data-item="${it.id}"><td><b>${esc(it.name)}</b><span class="sub">${esc([sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
+        <td data-l="For">${esc(it.client || 'Our stock')} ${roomShown === 'all' ? roomBadge(it.showroom) : ''}</td><td class="r" data-l="Qty">${qtyText(it.qty, it.unit)}</td><td>${pill(it.status)}</td></tr>`).join('')}</tbody></table></div>`; }).join('')
+      || '<p class="empty">No tiles on this truck yet.</p>'}
+    <div class="card-b btn-row">
+      <button class="btn small" type="button" data-act="truck-edit" data-t="${t.id}">Edit truck / driver</button>
+      <button class="btn small" type="button" data-act="truck-share" data-t="${t.id}">WhatsApp</button>
+      <button class="btn small" type="button" data-act="truck-pic" data-t="${t.id}">Picture</button>
+      ${t.arrived ? '' : `<button class="btn small brand" type="button" data-act="truck-reached" data-t="${t.id}">&#10003; Reached our godown</button>`}
+    </div></div>`;
+}
+
+function truckTextMsg(t) {
+  const its = truckItems(t);
+  const tt = totals(its);
+  const lines = [`*TRUCK ${t.truck_no}*`, [t.transporter, t.driver_phone && `Driver ${t.driver_phone}`, t.loaded_on && `Loaded ${day(t.loaded_on)}`, t.eta && `Arrives ${day(t.eta)}`].filter(Boolean).join(' · '), ''];
+  for (const [k, list] of groupBy(its, (i) => `${i.brand || 'No brand'}|${billTo(i)}`)) {
+    const [brand, firm] = k.split('|');
+    lines.push(`*${brand}* (${FIRMS[firm]})`);
+    list.forEach((it) => lines.push(`- ${it.name} ${sizeMm(it.size)} - ${qtyText(it.qty, it.unit)}${it.client ? ` (${it.client})` : ''}`));
+    lines.push('');
+  }
+  lines.push(`Total: ${tt.text}${tt.kg ? ` (about ${weightText(tt.kg)})` : ''}`);
+  return lines.join('\n');
+}
+
+async function truckPicture(t) {
+  toast('Making it…');
+  const its = truckItems(t);
+  const tt = totals(its);
+  const rows = [];
+  for (const [k, list] of groupBy(its, (i) => `${i.brand || 'No brand'}|${billTo(i)}`)) {
+    const [brand, firm] = k.split('|'); const g = totals(list);
+    rows.push({ group: `${brand} · ${FIRMS[firm]}`, sub: `${g.text}${g.kg ? `  ·  ${weightText(g.kg)}` : ''}` });
+    list.forEach((it) => rows.push({ cells: [[it.name, [sizeText(it.size), it.finish].filter(Boolean).join(' · ')], it.client || 'Our stock', qtyText(it.qty, it.unit), kgOf(it) != null ? weightText(kgOf(it)) : '–'] }));
+  }
+  const pages = await drawPages({
+    room: t.showroom, title: `Truck ${t.truck_no}`,
+    lines: [{ text: [t.transporter, t.driver_phone && `Driver ${t.driver_phone}`, t.loaded_on && `Loaded ${day(t.loaded_on)}`].filter(Boolean).join('   ·   ') || ' ', color: '#5c5c5c' },
+      { text: `Total ${tt.text}${tt.kg ? `   ·   about ${weightText(tt.kg)}` : ''}`, bold: true, size: 28 }],
+    cols: [{ h: 'Tile', w: 500 }, { h: 'For', w: 300 }, { h: 'Qty', w: 150, align: 'r' }, { h: 'Weight', w: 150, align: 'r' }],
+    rows, foot: `DispatchDesk by Garg · ${today()}`,
+  });
+  await deliver(pages, `Truck-${fileName(t.truck_no)}`, 'png');
+}
+
+function truckForm(t = {}) {
+  return `<div class="two"><label>Vehicle number<input id="t-no" value="${esc(t.truck_no || '')}" placeholder="e.g. RJ19GF9940" style="text-transform:uppercase" autocomplete="off"></label>
+      <label>Driver's mobile number<input id="t-ph" type="tel" inputmode="tel" value="${esc(t.driver_phone || '')}" autocomplete="off"></label></div>
+    <div class="two"><label>Transporter name<input id="t-tr" value="${esc(t.transporter || '')}" autocomplete="off"></label>
+      <label>Loaded on<input id="t-lo" type="date" value="${esc(t.loaded_on || new Date().toISOString().slice(0, 10))}"></label></div>
+    <div class="two"><label>Expected to reach us<input id="t-eta" type="date" value="${esc(t.eta || '')}"></label>
+      <label>Invoice / note<input id="t-note" value="${esc(t.note || '')}" autocomplete="off"></label></div>`;
+}
+function truckFormValues() {
+  const v = (id) => $(id).value.trim();
+  return { truck_no: v('t-no').toUpperCase().replace(/\s+/g, ''), driver_phone: v('t-ph') || null, transporter: v('t-tr') || null,
+    loaded_on: v('t-lo') || null, eta: v('t-eta') || null, note: v('t-note') || null };
+}
+
+// ---------- reading an invoice / dispatch paper ----------
+
+// all the text of a picture or a PDF (a PDF's own text when it has one, else read like a picture)
+async function docText(file, say) {
+  if (/pdf$/i.test(file.type) || /\.pdf$/i.test(file.name)) {
+    const lib = await import(new URL('../vendor/pdfjs/pdf.min.mjs', location.href).href);
+    lib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', location.href).href;
+    const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+    let text = '';
+    for (let p = 1; p <= Math.min(pdf.numPages, 6); p++) {
+      const page = await pdf.getPage(p);
+      const { items: parts } = await page.getTextContent();
+      const rows = [];
+      for (const it of parts) {
+        if (!it.str.trim()) continue;
+        const y = Math.round(it.transform[5]);
+        let row = rows.find((r) => Math.abs(r.y - y) <= 3);
+        if (!row) rows.push((row = { y, cells: [] }));
+        row.cells.push({ x: it.transform[4], s: it.str.trim() });
+      }
+      const pageText = rows.sort((a, b) => b.y - a.y).map((r) => r.cells.sort((a, b) => a.x - b.x).map((c) => c.s).join('  ')).join('\n');
+      if (pageText.replace(/\s/g, '').length > 40) { text += pageText + '\n'; continue; }
+      // a scanned page: draw it and read it like a picture
+      const base = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: 2200 / Math.max(base.width, base.height) });
+      const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: g, viewport: vp }).promise;
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+      text += await ocr(await photoCanvas(blob), (x) => say(`Reading page ${p}… ${Math.round(x * 100)}%`)) + '\n';
+    }
+    return text;
+  }
+  return ocr(await photoCanvas(file), (x) => say(`Reading… ${Math.round(x * 100)}%`));
+}
+
+// vehicle numbers such as RJ19GF9940 / GJ 12 AZ 7217 (the reader may see O for 0 or I for 1)
+function vehicleNumbers(text) {
+  const found = [];
+  const up = text.toUpperCase();
+  const re = /\b([A-Z]{2})[\s.\-]{0,2}([0-9OIL]{1,2})[\s.\-]{0,2}([A-Z]{0,3})[\s.\-]{0,2}([0-9OIL]{4})\b/g;
+  let m;
+  while ((m = re.exec(up))) {
+    if (!STATE_CODES.has(m[1])) continue;
+    const dig = (s) => s.replace(/O/g, '0').replace(/[IL]/g, '1');
+    const no = `${m[1]}${dig(m[2]).padStart(2, '0')}${m[3]}${dig(m[4])}`;
+    const near = /vehicle|veh\.?|truck|lorry|motor|transport|gaadi/i.test(up.slice(Math.max(0, m.index - 40), m.index));
+    if (!found.some((f) => f.no === no)) found.push({ no, near });
+  }
+  return found.sort((a, b) => b.near - a.near).map((f) => f.no);
+}
+
+let docRows = [];
+function openDocRead() {
+  docRows = [];
+  openSheet(`<h2>Add invoice / dispatch paper</h2>
+    <p class="muted">Choose a picture or a PDF of the factory's invoice, DO or dispatch paper. You can choose several, for example one from each factory on the same truck.</p>
+    <label class="btn wide p-pic">&#128196; Choose pictures or PDFs<input id="d-files" type="file" accept="image/*,application/pdf,.pdf" multiple hidden></label>
+    <p id="d-say" class="muted p-note"></p>
+    <div id="d-out"></div>`);
+}
+
+async function readDocs(files) {
+  const say = (t) => ($('d-say').textContent = t);
+  let text = '';
+  try {
+    for (const [i, f] of [...files].entries()) {
+      say(`Reading ${i + 1} of ${files.length}… (the first picture can take up to a minute)`);
+      text += '\n' + await docText(f, (t) => say(`${files.length > 1 ? `${i + 1} of ${files.length}: ` : ''}${t}`));
+    }
+  } catch (err) {
+    console.warn('read paper', err);
+    say('Could not read it. Check your internet and try again, or use a clearer picture.');
+    return;
+  }
+  say('');
+  const vehicles = vehicleNumbers(text);
+  const known = vehicles.map((v) => trucks.find((t) => t.truck_no.replace(/\s+/g, '').toUpperCase() === v)).find(Boolean);
+  const lower = text.toLowerCase();
+  const firmHint = /k\.?\s*p\.?\s*enter/.test(lower) ? 'kp' : /garg\s*(&|and|n)\s*sons?/.test(lower) ? 'gsn' : null;
+  const transporter = ((/transport(?:er)?(?:\s*name)?\s*[:\-]\s*([a-z0-9 &.,]{3,40})/i.exec(text) || [])[1] || '')
+    .split(/\s+(?:vehicle|veh|truck|lorry|driver|mob|ph|gst|lr|date|no\b)/i)[0].trim();
+  const invoice = ((/(?:invoice|inv|bill|do|dispatch|challan)\s*(?:no|number|#)\.?\s*[:\-]?\s*([a-z0-9][\w/\-]{2,})/i.exec(text) || [])[1] || '').toUpperCase();
+  const phone = ((/(?:driver|mob(?:ile)?|ph(?:one)?)[^\d]{0,20}(\d{10})\b/i.exec(text) || [])[1] || '');
+  // the tiles on the paper: anything not yet dispatched
+  const pool = shownItems().filter((i) => ['to_order', 'ordered', 'not_ready', 'ready', 'pending'].includes(i.status));
+  const brands = [...new Set(pool.map((i) => words(i.brand)[0]).filter(Boolean))];
+  let brandHint = brands.find((b) => words(text.slice(0, 400)).includes(b)) || null;
+  docRows = [];
+  const used = new Set();
+  for (const raw of text.split(/\n+/)) {
+    const line = raw.trim();
+    if (line.length < 4 || /^\s*(total|grand|sub\s*total|cgst|sgst|igst|tax)/i.test(line)) continue;
+    const w = words(line);
+    const b = brands.find((x) => w.includes(x));
+    const found = matchLine(line, b || brandHint, pool, firmHint).filter((f) => !used.has(f.it.id));
+    if (!found.length) { if (b) brandHint = b; continue; }
+    const top = found[0].it;
+    used.add(top.id);
+    const nums = (line.replace(/\d+(?:\.\d+)?\s*[x*×]\s*\d+(?:\.\d+)?/gi, ' ').match(/\d+(?:\.\d+)?/g) || []).map(Number);
+    const unitQty = (/(\d+(?:\.\d+)?)\s*(?:box(?:es)?|bx|ctn|cartons?)\b/i.exec(line) || [])[1];
+    const qty = unitQty ? Number(unitQty) : nums.includes(Number(top.qty)) ? Number(top.qty) : null;
+    docRows.push({ line, cands: found.map((f) => f.it), pick: top.id, qty: qty && qty <= Number(top.qty) ? qty : null, on: true });
+  }
+  const t = known || {};
+  $('d-out').innerHTML = `<div class="sec"><h3>Truck</h3>
+      ${vehicles.length ? `<p class="muted p-note">Vehicle number found: <b>${esc(vehicles.join(', '))}</b>${known ? ' (this truck is already in the app; the tiles will be added to it)' : ''}</p>`
+        : '<p class="note-box">No vehicle number found on the paper. Please type it.</p>'}
+      ${truckForm({ truck_no: vehicles[0] || '', driver_phone: t.driver_phone || phone, transporter: t.transporter || transporter, loaded_on: t.loaded_on, eta: t.eta, note: [t.note, invoice && `Invoice ${invoice}`].filter(Boolean).join(' · ') })}</div>
+    <div class="sec"><h3>${docRows.length ? `${docRows.length} tile${docRows.length > 1 ? 's' : ''} found on the paper` : 'No tiles found'}</h3>
+      ${docRows.length ? docRows.map((r, i) => `<div class="p-row" data-dr="${i}"><label class="p-on"><input type="checkbox" data-df="on" checked> <span class="muted">"${esc(r.line.slice(0, 120))}"</span></label>
+        <div class="two"><select data-df="pick">${r.cands.map((c) => `<option value="${c.id}"${c.id === r.pick ? ' selected' : ''}>${esc(c.name)} · ${esc(c.brand)} · ${esc(sizeText(c.size))} · ${esc(c.client || 'stock')} (${qtyText(c.qty, c.unit)}, ${esc(ST[c.status].label)})</option>`).join('')}</select>
+          <label style="margin:0">Quantity on this truck<input data-df="qty" type="number" inputmode="decimal" value="${r.qty ?? ''}" placeholder="all"></label></div></div>`).join('')
+        : '<p class="note-box">The tile names on the paper did not match any open tile. You can still save the truck, then tick tiles on a client\'s page and choose "On a truck…".</p>'}
+    </div>
+    <button class="btn brand wide" type="button" data-act="doc-save">Save truck${docRows.length ? ` and put ${docRows.length} tile${docRows.length > 1 ? 's' : ''} on it` : ''}</button>`;
+}
+$('sheet').addEventListener('change', (e) => {
+  if (e.target.id === 'd-files' && e.target.files.length) return readDocs(e.target.files);
+  const row = e.target.closest('[data-dr]');
+  if (!row) return;
+  const r = docRows[row.dataset.dr];
+  const f = e.target.dataset.df;
+  if (f === 'on') r.on = e.target.checked; else if (f === 'pick') r.pick = Number(e.target.value); else if (f === 'qty') r.qty = Number(e.target.value) > 0 ? Number(e.target.value) : null;
+});
+
+// the truck typed in the form: the same vehicle not yet reached is used again, else a new one
+async function saveTruckForm(existingId, roomFor) {
+  const v = truckFormValues();
+  if (!v.truck_no) { toast('Type the vehicle number'); return null; }
+  if (!v.driver_phone) { toast("Type the driver's mobile number"); return null; }
+  const same = existingId ? trucks.find((t) => t.id === existingId) : trucks.find((t) => !t.arrived && t.truck_no.replace(/\s+/g, '').toUpperCase() === v.truck_no);
+  if (same) {
+    const { error } = await db.from('loading_trucks').update(v).eq('id', same.id);
+    if (error) { toast('Could not save the truck. Check your internet.'); return null; }
+    return same.id;
+  }
+  const { data, error } = await db.from('loading_trucks').insert({ ...v, showroom: roomFor }).select('id').single();
+  if (error) { toast('Could not save the truck. Check your internet.'); return null; }
+  return data.id;
+}
+
+async function saveDoc(btn) {
+  const rows = docRows.filter((r) => r.on);
+  const first = items.find((i) => i.id === rows[0]?.pick);
+  btn.disabled = true;
+  const truckId = await saveTruckForm(null, first?.showroom || (roomShown === 'all' ? myRoom : roomShown));
+  if (!truckId) { btn.disabled = false; return; }
+  let done = 0;
+  for (const r of rows) {
+    const it = items.find((i) => i.id === r.pick);
+    if (!it) continue;
+    const patch = { status: 'loaded', truck_id: truckId, ready_by: null };
+    if (r.qty && r.qty < Number(it.qty)) {         // part of it on this truck; the rest stays as it was
+      const cq = it.client_qty == null ? null : Number(it.client_qty);
+      const { id, created_at, updated_at, updated_name, log, created_by, ...copy } = it;
+      const { error } = await db.from('loading_items').insert({ ...copy, qty: Math.round((Number(it.qty) - r.qty) * 100) / 100,
+        client_qty: cq == null ? null : Math.max(0, cq - Math.min(cq, r.qty)) });
+      if (error) continue;
+      patch.qty = r.qty;
+      if (cq != null) patch.client_qty = Math.min(cq, r.qty);
+    }
+    const { error } = await db.from('loading_items').update(patch).eq('id', it.id);
+    if (!error) done++;
+  }
+  closeSheet(); await load(true);
+  toast(done ? `${done} tile${done > 1 ? 's' : ''} put on the truck` : 'Truck saved');
+  truckFilter = 'way';
+  if (location.hash.startsWith('#/trucks')) route(); else location.hash = '#/trucks';
+}
+
+async function truckReached(id) {
+  const ids = items.filter((i) => i.truck_id === id && i.status === 'loaded').map((i) => i.id);
+  const [{ error }, res] = await Promise.all([db.from('loading_trucks').update({ arrived: true }).eq('id', id),
+    ids.length ? db.from('loading_items').update({ status: 'received' }).in('id', ids) : { error: null }]);
+  if (error || res.error) return toast('Could not save. Check your internet.');
+  await load(true); toast(`Truck reached. ${ids.length} tile${ids.length === 1 ? '' : 's'} now in our godown`); route();
 }
 
 // ---------- ready to load, brand-wise ----------

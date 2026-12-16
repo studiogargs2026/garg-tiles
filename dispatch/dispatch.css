@@ -189,3 +189,9 @@ label input, label select, label textarea { margin-top: 4px; }
 .chip b { margin-left: 4px; }
 .chip.on { background: var(--c); color: #fff; border-color: var(--c); }
 @media (min-width: 1000px) { .toolbar.chips { flex-wrap: wrap; } }
+.truck-no { font-size: 1.15rem; letter-spacing: .5px; }
+.truck .card-h .r { text-align: right; }
+.truck.arrived { opacity: .75; }
+.tgroup { border-top: 1px solid var(--line); }
+.tgroup-h { display: flex; gap: 6px; align-items: baseline; padding: 8px 16px; background: var(--soft); font-size: .9rem; }
+.tgroup-h .r { margin-left: auto; font-weight: 600; }
