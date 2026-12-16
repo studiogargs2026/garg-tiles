@@ -414,3 +414,10 @@ body.ld-mode .ghost.ld-del { border-color: var(--error); color: var(--error); }
 .ds-chg { background: #fff6e0; border-radius: 8px; padding: 6px 10px; margin: 4px 0 0; font-weight: 600; }
 .ds-gone { border-color: var(--error); }
 .ds-gone p { margin: 4px 0; }
+.ds-stock { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 2px; padding: 6px; border-radius: 10px; }
+.ds-stock.need { background: #fff1f1; }
+.ds-stock span { font-weight: 600; font-size: .85rem; margin-right: 4px; }
+.ds-stock button { border: 1px solid #d0c7bd; background: #fff; border-radius: 999px; padding: 6px 12px; font: inherit; font-size: .85rem; cursor: pointer; }
+.ds-stock button.on { background: #1f7a4d; border-color: #1f7a4d; color: #fff; font-weight: 600; }
+.ds-stock button[data-ds-stock="order"].on { background: #c2410c; border-color: #c2410c; }
+.ds-stock button[data-ds-stock="part"].on { background: #0b5cad; border-color: #0b5cad; }
