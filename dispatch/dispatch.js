@@ -509,6 +509,23 @@ $('sheet').addEventListener('click', async (e) => {
     closeSheet(); await load(true); toast('Tile added'); route();
     return;
   }
+  if (act === 'items-delete-go') {
+    if ($('del-word').value.trim().toUpperCase() !== 'DELETE') return toast('Type DELETE to confirm');
+    const ids = filteredItems().map((i) => i.id);
+    e.target.disabled = true;
+    for (let k = 0; k < ids.length; k += 200) {
+      const { error } = await db.from('loading_items').delete().in('id', ids.slice(k, k + 200));
+      if (error) { e.target.disabled = false; return toast('Could not delete. Check your internet.'); }
+    }
+    // clients and trucks with nothing left
+    const left = items.filter((i) => !ids.includes(i.id));
+    const emptyOrders = orders.filter((o) => !left.some((i) => i.dispatch_id === o.id)).map((o) => o.id);
+    const emptyTrucks = trucks.filter((t) => !left.some((i) => i.truck_id === t.id)).map((t) => t.id);
+    if (emptyOrders.length) await db.from('dispatch_orders').delete().in('id', emptyOrders);
+    if (emptyTrucks.length) await db.from('loading_trucks').delete().in('id', emptyTrucks);
+    closeSheet(); await load(true); toast(`${ids.length} item${ids.length > 1 ? 's' : ''} deleted`); route();
+    return;
+  }
   if (act === 'read-paste') return readPaste();
   if (act === 'apply-paste') return applyPaste(e.target);
   if (act === 'save-placed') {
@@ -594,6 +611,14 @@ document.addEventListener('click', async (e) => {
       <div class="btn-row"><button class="btn brand" type="button" data-act="save-new" style="flex:1">Add</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
   }
   if (act === 'paste') openPaste();
+  if (act === 'items-delete') {
+    const list = filteredItems();
+    openSheet(`<h2>Delete ${list.length} item${list.length > 1 ? 's' : ''}?</h2>
+      <p class="note-box">This removes the ${list.length} item${list.length > 1 ? 's' : ''} shown in the list, for good. Clients left with no tiles and trucks left empty are removed too. Quotations in SalesDesk are not touched.</p>
+      <label>Type DELETE to confirm<input id="del-word" autocomplete="off" autocapitalize="characters"></label>
+      <div class="btn-row"><button class="btn danger" type="button" data-act="items-delete-go" style="flex:1">Delete</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+    return;
+  }
   if (act === 'items-doc') makeItemsDoc(e.target.closest('[data-act]').dataset.kind);
   if (act === 'share-all') shareText(orderBlocks().map(blockText).join('\n\n────────\n\n'));
   const bi = e.target.closest('[data-b]')?.dataset.b;
@@ -919,7 +944,8 @@ function renderItems(keepFocus) {
   $('v-items').innerHTML = `
     <div class="card"><div class="page-h"><div class="icon-sq" style="background:#181818">&#9776;</div>
       <div class="grow"><div class="eyebrow">All items · ${esc(roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name)}</div><h1>${list.length} item${list.length === 1 ? '' : 's'}</h1></div>
-      <div class="btn-row"><button class="btn brand" type="button" data-act="items-doc" data-kind="pdf">&#8681; PDF</button><button class="btn" type="button" data-act="items-doc" data-kind="png">Picture</button></div></div>
+      <div class="btn-row"><button class="btn brand" type="button" data-act="items-doc" data-kind="pdf">&#8681; PDF</button><button class="btn" type="button" data-act="items-doc" data-kind="png">Picture</button>
+        ${isAdmin && list.length ? `<button class="btn danger" type="button" data-act="items-delete">Delete these ${list.length}</button>` : ''}</div></div>
       <div class="toolbar"><input id="i-q" type="search" placeholder="Search tile, client, brand, order no. or truck" value="${esc(itemQuery)}" autocomplete="off">
         <select id="i-brand" style="width:auto"><option value="">All brands</option>${brands.map((b) => `<option${b === itemBrand ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select>
         <select id="i-firm" style="width:auto"><option value="">Both firms</option>${Object.entries(FIRMS).map(([k, n]) => `<option value="${k}"${k === itemFirm ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
