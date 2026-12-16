@@ -599,6 +599,15 @@ $('sheet').addEventListener('click', async (e) => {
 
 document.addEventListener('click', async (e) => {
   if (e.target.closest('#sheet')) return;
+  const lchk = e.target.closest('[data-lchk]');
+  if (lchk) { lchk.dataset.lchk.split(',').map(Number).forEach((id) => (lchk.checked ? checked.add(id) : checked.delete(id))); return renderOrders(); }
+  const bchk = e.target.closest('[data-bchk], [data-btick]');
+  if (bchk) {
+    const b = orderBlocks()[bchk.dataset.bchk ?? bchk.dataset.btick];
+    const on = bchk.dataset.bchk != null ? bchk.checked : !b.items.every((i) => checked.has(i.id));
+    b.items.forEach((i) => (on ? checked.add(i.id) : checked.delete(i.id)));
+    return renderOrders();
+  }
   const gchk = e.target.closest('[data-gchk]');
   if (gchk) {
     filteredItems().filter((i) => (i.brand || 'No brand') === gchk.dataset.gchk).forEach((i) => (gchk.checked ? checked.add(i.id) : checked.delete(i.id)));
@@ -623,7 +632,7 @@ document.addEventListener('click', async (e) => {
   const is = e.target.closest('[data-is]');
   if (is) { itemStatus = is.dataset.is; return renderItems(); }
   const om = e.target.closest('[data-om]');
-  if (om) { orderMode = om.dataset.om; history.replaceState(null, '', `#/orders/${orderMode}`); return renderOrders(); }
+  if (om) { checked.clear(); orderMode = om.dataset.om; history.replaceState(null, '', `#/orders/${orderMode}`); return renderOrders(); }
   const cf = e.target.closest('[data-cf]');
   if (cf) { clientFilter = cf.dataset.cf; history.replaceState(null, '', `#/clients/${clientFilter}`); return renderClients(); }
   const act = e.target.closest('[data-act]')?.dataset.act;
@@ -646,7 +655,7 @@ document.addEventListener('click', async (e) => {
     if (e.target.checked) c.items.forEach((i) => checked.add(i.id)); else checked.clear();
     renderClient(c.key);
   }
-  if (act === 'uncheck') { checked.clear(); if (onItems) renderItems(); else renderClient($('v-client').dataset.key); }
+  if (act === 'uncheck') { checked.clear(); if (onItems) renderItems(); else if (!$('v-orders').hidden) renderOrders(); else renderClient($('v-client').dataset.key); }
   if (act === 'bulk-msg') { openMessages(items.filter((i) => checked.has(i.id))); return; }
   const gm = e.target.closest('[data-gmsg]')?.dataset.gmsg;
   if (act === 'group-msg') { openMessages(filteredItems().filter((i) => (i.brand || 'No brand') === gm && i.status === 'to_order')); return; }
@@ -766,17 +775,19 @@ function renderOrders() {
         : 'Tiles ordered but not marked ready. Send the list to ask the factory, then paste the reply to update them.'}</p></div>
     ${blocks.length ? `<div class="total-bar"><span>Total</span><b>${esc(all.text)}</b><span class="weight">${all.kg ? `about ${weightText(all.kg)}` : ''}</span><span class="muted">${blocks.length} list${blocks.length > 1 ? 's' : ''}</span></div>` : ''}
     ${blocks.length ? blocks.map((b, bi) => { const t = totals(b.items); return `<div class="card bgroup">
-      <div class="card-h"><div class="grow"><b>${esc(b.brand)}</b><span class="sub">Bill to <b>${esc(FIRMS[b.firm])}</b> · ${b.lines.length} tile${b.lines.length > 1 ? 's' : ''}</span></div><span>${esc(t.text)}</span><span class="weight">${t.kg ? weightText(t.kg) : ''}</span></div>
-      <table class="tbl stack nochk"><thead><tr><th>Tile</th><th>For</th><th class="r">Qty</th>${orderMode === 'check' ? '<th>Status</th>' : ''}</tr></thead><tbody>
-      ${b.lines.map((l) => `<tr${l.items.length === 1 ? ` class="click" data-item="${l.items[0].id}"` : ''}><td><b>${esc(l.name)}</b><span class="sub">${esc([l.size, l.finish].filter(Boolean).join(' · '))}</span></td>
+      <div class="card-h"><div class="grow"><b>${esc(b.brand)}</b><span class="sub">Bill to <b>${esc(FIRMS[b.firm])}</b> · ${b.lines.length} tile${b.lines.length > 1 ? 's' : ''} · <button class="linkbtn" type="button" data-btick="${bi}">${b.items.every((i) => checked.has(i.id)) ? 'Untick all' : 'Tick all'}</button></span></div><span>${esc(t.text)}</span><span class="weight">${t.kg ? weightText(t.kg) : ''}</span></div>
+      <table class="tbl stack"><thead><tr><th class="chk"><input type="checkbox" data-bchk="${bi}"${b.items.every((i) => checked.has(i.id)) ? ' checked' : ''} aria-label="Tick all ${esc(b.brand)}"></th><th>Tile</th><th>For</th><th class="r">Qty</th>${orderMode === 'check' ? '<th>Status</th>' : ''}</tr></thead><tbody>
+      ${b.lines.map((l) => { const on = l.items.every((i) => checked.has(i.id)); return `<tr class="${l.items.length === 1 ? 'click' : ''}${on ? ' on' : ''}"${l.items.length === 1 ? ` data-item="${l.items[0].id}"` : ''}><td class="chk"><input type="checkbox" data-lchk="${l.items.map((i) => i.id).join(',')}"${on ? ' checked' : ''} aria-label="Select"></td><td><b>${esc(l.name)}</b><span class="sub">${esc([l.size, l.finish].filter(Boolean).join(' · '))}</span></td>
         <td data-l="For">${esc([...new Set(l.items.map((i) => i.client || 'Our stock'))].join(', '))}</td><td class="r" data-l="Qty">${qtyText(l.qty, l.unit)}</td>
-        ${orderMode === 'check' ? `<td>${[...new Set(l.items.map((i) => i.status))].map((st) => pill(st)).join(' ')}${l.orders.size ? `<span class="sub">Order ${esc([...l.orders].join(', '))}</span>` : ''}</td>` : ''}</tr>`).join('')}
+        ${orderMode === 'check' ? `<td>${[...new Set(l.items.map((i) => i.status))].map((st) => pill(st)).join(' ')}${l.orders.size ? `<span class="sub">Order ${esc([...l.orders].join(', '))}</span>` : ''}</td>` : ''}</tr>`; }).join('')}
       </tbody></table>
       <div class="card-b btn-row"><button class="btn small brand" type="button" data-act="share-block" data-b="${bi}">WhatsApp</button>
         <button class="btn small" type="button" data-act="pic-block" data-b="${bi}">Picture</button>
         ${orderMode === 'order' ? `<button class="btn small" type="button" data-act="placed-block" data-b="${bi}">&#10003; Order placed</button>`
           : `<button class="btn small" type="button" data-act="ready-block" data-b="${bi}">&#10003; All ready</button>`}</div></div>`; }).join('')
-      : `<div class="card"><p class="empty">${orderMode === 'order' ? 'Nothing left to order.' : 'Nothing waiting at the factories.'}</p></div>`}`;
+      : `<div class="card"><p class="empty">${orderMode === 'order' ? 'Nothing left to order.' : 'Nothing waiting at the factories.'}</p></div>`}
+    <div id="bulk" class="bulk" hidden></div>`;
+  renderBulk();
 }
 
 async function blockPicture(b, mode = orderMode) {
