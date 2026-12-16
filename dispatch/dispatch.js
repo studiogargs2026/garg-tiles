@@ -813,6 +813,7 @@ async function ocr(canvas, onPart) {
       workerPath: here('../vendor/tesseract/worker.min.js'), corePath: here('../vendor/tesseract/'), langPath: here('../vendor/tesseract'),
       gzip: true, logger: (m) => { if (m.status === 'recognizing text' && onPart) onPart(m.progress); },
     });
+    await ocrWorker.setParameters({ tessedit_pageseg_mode: '4' });     // keeps each table row on one line
   }
   const { data } = await ocrWorker.recognize(canvas);
   return data.text || '';
@@ -823,12 +824,22 @@ async function photoCanvas(file) {
   const im = await img(url);
   URL.revokeObjectURL(url);
   if (!im) throw new Error('picture');
-  const k = Math.min(2.5, 2200 / Math.max(im.width, im.height));
+  const k = Math.min(3, 2400 / Math.max(im.width, im.height));
   const c = document.createElement('canvas');
   c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
   const g = c.getContext('2d');
-  g.filter = 'grayscale(1) contrast(1.4)';
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.filter = 'grayscale(1)';
   g.drawImage(im, 0, 0, c.width, c.height);
+  g.filter = 'none';
+  // factory reports are tables: their ruled lines confuse the reader, so long straight dark lines are rubbed out
+  const d = g.getImageData(0, 0, c.width, c.height), px = d.data, W = c.width, H = c.height;
+  const dark = (x, y) => px[(y * W + x) * 4] < 140;
+  const kill = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) { let run = 0; for (let x = 0; x <= W; x++) { if (x < W && dark(x, y)) run++; else { if (run > W * 0.12) for (let i = x - run; i < x; i++) kill[y * W + i] = 1; run = 0; } } }
+  for (let x = 0; x < W; x++) { let run = 0; for (let y = 0; y <= H; y++) { if (y < H && dark(x, y)) run++; else { if (run > Math.max(40, H * 0.05)) for (let i = y - run; i < y; i++) kill[i * W + x] = 1; run = 0; } } }
+  for (let i = 0; i < W * H; i++) if (kill[i]) px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = 255;
+  g.putImageData(d, 0, 0);
   return c;
 }
 let fromPicture = false;      // lines read from a DO with no status word count as ready
@@ -857,20 +868,35 @@ function readPaste() {
   let brandHint = null, statusHint = null;
   const all = $('p-text').value.toLowerCase();
   const firmHint = /k\.?\s*p\.?\s*enter/.test(all) ? 'kp' : /garg\s*(&|and|n)\s*sons?/.test(all) ? 'gsn' : null;
+  // the factory's order no. in the heading ("Order No: SO/2627/21480"; the reader often sees S0 for SO)
+  const orderHint = ((/order\s*no\.?\s*[:.]?\s*([a-z0-9][\w/-]{3,})/i.exec($('p-text').value) || [])[1] || '').replace(/^s0o?/i, 'SO').toUpperCase() || null;
+  let table = false;          // a report with Ready / Not ready columns: the last two numbers of a row say it
   pasteRows = [];
   for (const raw of $('p-text').value.split(/\n+/)) {
     const line = raw.replace(/^\[[^\]]*\]\s*[^:]*:\s*/, '').trim();     // drop "[10:32, 16/12] Name:" when copied with the header
     if (!line) continue;
+    if (/\bready\b/i.test(line) && /not\s*ready/i.test(line) && /item|size|order|qty/i.test(line)) { table = true; continue; }
+    if (/^\s*total/i.test(line)) continue;
     const w = words(line);
     const b = brands.find((x) => w.includes(x));
     const st = lineStatus(line);
     const found = matchLine(line, b || brandHint, pool, firmHint);
     if (!found.length) { if (b) brandHint = b; if (st) statusHint = st; continue; }   // a heading such as "ITACA READY LIST"
-    const status = st || statusHint || (fromPicture ? 'ready' : null);
-    if (!status) continue;
     const top = found[0].it;
-    pasteRows.push({ line, status, cands: found.map((f) => f.it), pick: top.id, qty: lineQty(line, top.name), date: status === 'not_ready' ? lineDate(line) : null,
-      order: (/\b(so|sop|do)[\s/-]*\d[\w/-]*/i.exec(line) || [])[0] || null, on: true });
+    let status = st || statusHint || (fromPicture ? 'ready' : null);
+    let qty = lineQty(line, top.name);
+    if (table) {
+      const nums = line.replace(/\d+(?:\.\d+)?\s*[x*×%]\s*\d+(?:\.\d+)?/gi, ' ').replace(/^\D*\d+\s*[\]|)]?\s+(?=[a-z])/i, '')
+        .match(/\d+(?:\.\d+)?/g)?.map(Number).filter((n) => !(top.name.match(/\d+/g) || []).includes(String(n))) || [];
+      if (nums.length >= 2) {
+        const [ready, notReady] = nums.slice(-2);
+        status = ready > 0 ? 'ready' : 'not_ready';
+        qty = ready > 0 ? ready : null;
+      }
+    }
+    if (!status) continue;
+    pasteRows.push({ line, status, cands: found.map((f) => f.it), pick: top.id, qty, date: status === 'not_ready' ? lineDate(line) : null,
+      order: (/\b(so|sop|do)[\s/-]*\d[\w/-]*/i.exec(line) || [])[0] || orderHint, on: true });
   }
   $('p-out').innerHTML = pasteRows.length ? `<div class="sec"><h3>${pasteRows.length} tile${pasteRows.length > 1 ? 's' : ''} found. Check and tap Update.</h3>
     ${pasteRows.map((r, i) => `<div class="p-row" data-pr="${i}"><label class="p-on"><input type="checkbox" data-pf="on" checked> <span class="muted">"${esc(r.line)}"</span></label>
