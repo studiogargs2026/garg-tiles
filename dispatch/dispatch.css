@@ -183,3 +183,4 @@ label input, label select, label textarea { margin-top: 4px; }
 .btn.danger { color: var(--red); border-color: #f0b8b8; }
 .bgroup .sub b { font-size: inherit; }
 @media (max-width: 560px) { .p-row .two { flex-direction: column; gap: 0; } }
+.p-pic { margin: 6px 0 4px; }

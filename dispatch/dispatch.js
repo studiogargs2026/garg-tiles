@@ -225,7 +225,7 @@ function renderDashboard() {
   $('v-dashboard').innerHTML = `
     <div class="card"><div class="page-h"><div class="icon-sq" style="background:#0176d3">&#9638;</div>
       <div class="grow"><div class="eyebrow">Dashboard</div><h1>${esc(title)}</h1></div>
-      <div class="btn-row"><button class="btn small" type="button" data-act="paste">&#10227; Paste WhatsApp update</button><button class="btn small" type="button" data-act="refresh">&#8635; Refresh</button></div></div></div>
+      <div class="btn-row"><button class="btn small" type="button" data-act="paste">&#10227; Update from WhatsApp</button><button class="btn small" type="button" data-act="refresh">&#8635; Refresh</button></div></div></div>
     <div class="kpis">
       <a class="kpi" href="#/clients/open" style="--c:#032d60"><small>Open clients</small><b>${open.length}</b><span>${cl.filter((c) => c.closed).length} done</span></a>
       ${kpi('To order', by(['to_order']), ST.to_order.color, '#/orders/order')}
@@ -655,7 +655,7 @@ function renderOrders() {
   $('v-orders').innerHTML = `
     <div class="card"><div class="page-h"><div class="icon-sq" style="background:#5a1ba9">&#9998;</div>
       <div class="grow"><div class="eyebrow">Orders · ${esc(roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name)}</div><h1>${esc(ORDER_MODES[orderMode].label)}</h1></div>
-      <div class="btn-row"><button class="btn brand" type="button" data-act="paste">&#10227; Paste team's WhatsApp update</button></div></div>
+      <div class="btn-row"><button class="btn brand" type="button" data-act="paste">&#10227; Update from WhatsApp</button></div></div>
       <div class="toolbar"><div class="seg">${Object.entries(ORDER_MODES).map(([k, m]) => `<button type="button" data-om="${k}" class="${k === orderMode ? 'on' : ''}">${esc(m.label)} (${new Set(shownItems().filter((i) => m.ids.includes(i.status)).map((i) => `${billTo(i)}|${i.brand}`)).size})</button>`).join('')}</div>
         ${blocks.length ? `<button class="btn small" type="button" data-act="share-all">Send all to WhatsApp group</button>` : ''}</div>
       <p class="muted" style="margin:10px 16px">${orderMode === 'order' ? 'One list for each brand and billing firm, with no client names. Send it to your team group or the factory, then tap "Order placed".'
@@ -734,7 +734,7 @@ function lineQty(text, name) {
   return pick && Number(pick[1]) > 0 ? Number(pick[1]) : null;
 }
 // the open tiles a line most likely means; brand from the line or from a heading line above it
-function matchLine(text, brandHint, pool) {
+function matchLine(text, brandHint, pool, firmHint) {
   const w = new Set(words(text));
   let best = [];
   for (const it of pool) {
@@ -746,6 +746,8 @@ function matchLine(text, brandHint, pool) {
     const bw = words(it.brand);
     if (bw.some((x) => w.has(x))) score += 0.3; else if (brandHint && bw.includes(brandHint)) score += 0.15;
     if (sizeMm(it.size) && words(sizeMm(it.size).replace(' mm', '')).some((x) => w.has(x))) score += 0.1;
+    if (firmHint && billTo(it) === firmHint) score += 0.2;              // the DO is billed to this firm
+    if (['ordered', 'not_ready'].includes(it.status)) score += 0.05;   // already with the factory
     best.push({ it, score });
   }
   return best.filter((b) => b.score >= 0.5).sort((a, b) => b.score - a.score).slice(0, 6);
@@ -753,16 +755,78 @@ function matchLine(text, brandHint, pool) {
 
 let pasteRows = [];
 function openPaste() {
-  openSheet(`<h2>Paste the team's update</h2>
-    <p class="muted">In the WhatsApp group, press and hold the message, tap Copy, then paste it here. The app finds each tile and shows what will change.</p>
+  fromPicture = false;
+  openSheet(`<h2>Update tiles from WhatsApp</h2>
+    <p class="muted">Choose a picture of the order status (from the factory or your team), or copy a WhatsApp message and paste it below. The app finds each tile and shows what will change.</p>
+    <label class="btn wide p-pic">&#128247; Update from a picture<input id="p-img" type="file" accept="image/*" multiple hidden></label>
+    <p id="p-ocr" class="muted p-note"></p>
     <textarea id="p-text" rows="8" placeholder="e.g.&#10;Itaca ready: Calacatta Gold 30 box, Statuario Venato 40 box&#10;Inlay 5068 not ready, by 20 Dec"></textarea>
     <div class="btn-row" style="margin-top:8px"><button class="btn brand" type="button" data-act="read-paste" style="flex:1">Read the message</button><button class="btn" type="button" data-act="close">Cancel</button></div>
     <div id="p-out"></div>`);
 }
+// ---------- reading a DO / ready-list picture on the phone (Tesseract, free; same reader as SalesDesk) ----------
+
+let ocrWorker = null;
+async function ocr(canvas, onPart) {
+  if (!ocrWorker) {
+    if (!window.Tesseract) {
+      await new Promise((ok, fail) => {
+        const sc = document.createElement('script');
+        sc.src = '../vendor/tesseract/tesseract.min.js';
+        sc.onload = ok;
+        sc.onerror = () => fail(new Error('load'));
+        document.head.appendChild(sc);
+      });
+    }
+    const here = (p) => new URL(p, location.href).href;
+    ocrWorker = await Tesseract.createWorker('eng', 1, {
+      workerPath: here('../vendor/tesseract/worker.min.js'), corePath: here('../vendor/tesseract/'), langPath: here('../vendor/tesseract'),
+      gzip: true, logger: (m) => { if (m.status === 'recognizing text' && onPart) onPart(m.progress); },
+    });
+  }
+  const { data } = await ocrWorker.recognize(canvas);
+  return data.text || '';
+}
+// a photo made big enough and grey, which the reader handles best
+async function photoCanvas(file) {
+  const url = URL.createObjectURL(file);
+  const im = await img(url);
+  URL.revokeObjectURL(url);
+  if (!im) throw new Error('picture');
+  const k = Math.min(2.5, 2200 / Math.max(im.width, im.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+  const g = c.getContext('2d');
+  g.filter = 'grayscale(1) contrast(1.4)';
+  g.drawImage(im, 0, 0, c.width, c.height);
+  return c;
+}
+let fromPicture = false;      // lines read from a DO with no status word count as ready
+async function readPictures(files) {
+  const out = $('p-ocr');
+  let text = '';
+  try {
+    for (const [i, f] of [...files].entries()) {
+      out.textContent = `Reading picture ${i + 1} of ${files.length}… (first time takes up to a minute)`;
+      text += '\n' + await ocr(await photoCanvas(f), (p) => (out.textContent = `Reading picture ${i + 1} of ${files.length}… ${Math.round(p * 100)}%`));
+    }
+  } catch {
+    out.textContent = 'Could not read the picture. Check your internet and try again.';
+    return;
+  }
+  $('p-text').value = ($('p-text').value + '\n' + text).trim();
+  fromPicture = true;
+  out.textContent = 'Picture read. Lines without "not ready" are taken as ready. Check the list below.';
+  readPaste();
+}
+$('sheet').addEventListener('change', (e) => { if (e.target.id === 'p-img' && e.target.files.length) readPictures(e.target.files); });
+
 function readPaste() {
   const pool = shownItems().filter((i) => !['delivered', 'received', 'in_stock'].includes(i.status));
   const brands = [...new Set(pool.map((i) => words(i.brand)[0]).filter(Boolean))];
   let brandHint = null, statusHint = null;
+  const all = $('p-text').value.toLowerCase();
+  const firmHint = /k\.?\s*p\.?\s*enter/.test(all) ? 'kp' : /garg\s*(&|and|n)\s*sons?/.test(all) ? 'gsn' : null;
   pasteRows = [];
   for (const raw of $('p-text').value.split(/\n+/)) {
     const line = raw.replace(/^\[[^\]]*\]\s*[^:]*:\s*/, '').trim();     // drop "[10:32, 16/12] Name:" when copied with the header
@@ -770,9 +834,9 @@ function readPaste() {
     const w = words(line);
     const b = brands.find((x) => w.includes(x));
     const st = lineStatus(line);
-    const found = matchLine(line, b || brandHint, pool);
+    const found = matchLine(line, b || brandHint, pool, firmHint);
     if (!found.length) { if (b) brandHint = b; if (st) statusHint = st; continue; }   // a heading such as "ITACA READY LIST"
-    const status = st || statusHint;
+    const status = st || statusHint || (fromPicture ? 'ready' : null);
     if (!status) continue;
     const top = found[0].it;
     pasteRows.push({ line, status, cands: found.map((f) => f.it), pick: top.id, qty: lineQty(line, top.name), date: status === 'not_ready' ? lineDate(line) : null,
