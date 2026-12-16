@@ -427,6 +427,7 @@ function renderSelection() {
   $('selection-view').classList.toggle('is-selection', !quote);
   ['sel-q-row', 'sel-total', 'q-card', 'sel-quote'].forEach((id) => ($(id).hidden = !quote));
   $('sel-pdf').hidden = quote;
+  $('sel-dispatch').hidden = !quote;
   $('sel-convert').textContent = quote ? 'Make a selection' : 'Make a quotation';
   $('sel-delete').textContent = `Delete this whole ${WORD[kindOf(sel)]}`;
   $('sel-code-eg').textContent = `${SHOWROOMS[roomOf(sel)].code}-4821`;
@@ -543,6 +544,10 @@ function itemCard(it, ii) {
         <label class="q-only">Rate ₹<input data-f="rate" type="number" inputmode="decimal" value="${esc(it.rate)}"></label>
       </div>
       ${otherBoxHtml(it)}
+      ${it.role === 'Fitting' ? '' : `<div class="qty-row">
+        <label>Brand (needed for dispatch)<input data-f="brand" value="${esc(it.brand || '')}" placeholder="e.g. Itaca"></label>
+        <label>Weight of 1 box, kg<input data-f="kgBox" type="number" inputmode="decimal" value="${esc(it.kgBox ?? '')}" placeholder="e.g. 32"></label>
+      </div>`}
       <div class="qty-row q-only"><label class="disc">Discount %<input data-f="disc" type="number" inputmode="decimal" value="${esc(discField(it.disc))}" placeholder="0"></label>${netHtml(it, 'Net rate ₹')}</div>
       <div class="muted amount"><span class="q-only">Amount: ₹${money(amountOf(it))}</span></div>
       <button type="button" class="ghost small del-end" data-act="del-item">Delete this product</button>
@@ -619,7 +624,7 @@ $('sel-areas').addEventListener('input', (e) => {
   const v = e.target.value;
   if (f === 'area-name') a.name = v;
   else if (it && f === 'pdfName') it.pdfName = v;
-  else if (it && (f === 'desc' || f === 'size' || f === 'brand')) it[f] = v;
+  else if (it && (f === 'desc' || f === 'size' || f === 'brand' || f === 'kgBox')) it[f] = v;
   else if (it && (f === 'rate' || f === 'qty' || f === 'disc')) { it[f] = v; if (f === 'rate' && it.base === 'nrp') it.disc = nrpDisc(it); }
   else if (it && f === 'nrpDisc') setDisc(it, v);
   else if (it && f === 'net') setNet(it, v);
@@ -943,10 +948,11 @@ document.querySelectorAll('[name=sel-names]').forEach((r) => r.addEventListener(
 // showroom's usual ones, which admins can change from any quotation.
 const Q_COLS = [['serial', 'Sr. no.'], ['pic', 'Tile picture'], ['size', 'Size'], ['finish', 'Finish'], ['role', 'Used as (wall, floor…)'],
   ['boxes', 'Boxes'], ['qty', 'Quantity (sq ft)'], ['rate', 'Rate per sq ft'], ['disc', 'Discount'], ['offer', 'Offer price (after discount)'], ['amount', 'Amount'],
-  ['mrp', 'MRP (fittings)'], ['nrp', 'NRP (Jaquar fittings)'], ['code', 'Product code (fittings)']];
+  ['mrp', 'MRP (fittings)'], ['nrp', 'NRP (Jaquar fittings)'], ['code', 'Product code (fittings)'], ['brand', 'Brand name (tiles)']];
 // NRP and the offer price are printed only on quotations where they are ticked (Kirti 2026-10-27);
 // the rest start with them off
-const COL_DEFAULT = { nrp: false, offer: false };
+// the tile's brand is printed only when ticked (Kirti 2026-12-16)
+const COL_DEFAULT = { nrp: false, offer: false, brand: false };
 const Q_PARTS = [['dates', 'Date and valid until'], ['areas', 'Area-wise summary'], ['totals', 'Totals and grand total'], ['words', 'Amount in words'],
   ['terms', 'Terms & conditions'], ['bank', 'Bank details'], ['thanks', 'Thank-you line'], ['brands', 'Brand logos strip']];
 const allOn = (list) => Object.fromEntries(list.map(([k]) => [k, true]));
@@ -2048,7 +2054,7 @@ async function quotationPdf() {
             const name = doc.splitTextToSize(tile || fit ? it.pdfName || it.name : it.desc || '', descW).slice(0, 2);
             const detail = fit ? [it.brand, show.code !== false && it.code].filter(Boolean).join('  ·  ')
               : it.kind === 'other' && it.role === 'Fitting' ? (it.brand || '').trim()
-              : [tile && show.finish && finishTag(o.finish) && o.finish, show.role && !(it.kind === 'other' && (it.role === 'Other' || it.role === 'Fitting')) && it.role].filter(Boolean).join('  ·  ');
+              : [show.brand === true && (it.brand || '').trim(), tile && show.finish && finishTag(o.finish) && o.finish, show.role && !(it.kind === 'other' && (it.role === 'Other' || it.role === 'Fitting')) && it.role].filter(Boolean).join('  ·  ');
             pen(doc, 'Poppins', 'normal', 7.5, C.grey);
             const det = detail ? doc.splitTextToSize(detail, descW).slice(0, 2) : [];
             const sizeLine = tile ? sizeText(o) : (it.size || '').trim();
