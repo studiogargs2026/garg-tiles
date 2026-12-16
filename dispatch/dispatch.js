@@ -371,6 +371,7 @@ function renderBulk() {
     ${['in_stock', 'to_order', 'ordered', 'ready', 'delivered'].map((s) => `<button class="btn small" type="button" data-bulk="${s}">${esc(ST[s].label)}</button>`).join('')}
     <button class="btn small" type="button" data-act="bulk-load">On a truck…</button>
     <button class="btn small" type="button" data-act="bulk-more">More…</button>
+    ${isAdmin ? '<button class="btn small danger" type="button" data-act="bulk-delete">Delete</button>' : ''}
     <button class="btn small" type="button" data-act="uncheck">Clear</button>`;
 }
 
@@ -513,7 +514,7 @@ $('sheet').addEventListener('click', async (e) => {
   }
   if (act === 'items-delete-go') {
     if ($('del-word').value.trim().toUpperCase() !== 'DELETE') return toast('Type DELETE to confirm');
-    const ids = filteredItems().map((i) => i.id);
+    const ids = delIds;
     e.target.disabled = true;
     for (let k = 0; k < ids.length; k += 200) {
       const { error } = await db.from('loading_items').delete().in('id', ids.slice(k, k + 200));
@@ -525,6 +526,7 @@ $('sheet').addEventListener('click', async (e) => {
     const emptyTrucks = trucks.filter((t) => !left.some((i) => i.truck_id === t.id)).map((t) => t.id);
     if (emptyOrders.length) await db.from('dispatch_orders').delete().in('id', emptyOrders);
     if (emptyTrucks.length) await db.from('loading_trucks').delete().in('id', emptyTrucks);
+    ids.forEach((id) => checked.delete(id));
     closeSheet(); await load(true); toast(`${ids.length} item${ids.length > 1 ? 's' : ''} deleted`); route();
     return;
   }
@@ -599,12 +601,25 @@ document.addEventListener('click', async (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   if (!act) return;
   if (act === 'refresh') { await load(true); route(); }
+  const onItems = !$('v-items').hidden;
+  if (act === 'tick-all') {
+    const list = filteredItems();
+    const all = list.every((i) => checked.has(i.id));
+    list.forEach((i) => (all ? checked.delete(i.id) : checked.add(i.id)));
+    return renderItems();
+  }
   if (act === 'check-all') {
+    if (onItems) {
+      const list = filteredItems();
+      if (e.target.checked) list.forEach((i) => checked.add(i.id)); else list.forEach((i) => checked.delete(i.id));
+      return renderItems();
+    }
     const c = findClient($('v-client').dataset.key);
     if (e.target.checked) c.items.forEach((i) => checked.add(i.id)); else checked.clear();
     renderClient(c.key);
   }
-  if (act === 'uncheck') { checked.clear(); renderClient($('v-client').dataset.key); }
+  if (act === 'uncheck') { checked.clear(); if (onItems) renderItems(); else renderClient($('v-client').dataset.key); }
+  if (act === 'bulk-delete') { openDelete(items.filter((i) => checked.has(i.id)).map((i) => i.id), 'ticked'); return; }
   if (act === 'bulk-more') openMany();
   if (act === 'close-client') {
     const c = findClient($('v-client').dataset.key);
@@ -632,14 +647,7 @@ document.addEventListener('click', async (e) => {
   if (act === 'truck-share' && tr) shareText(truckTextMsg(tr));
   if (act === 'truck-pic' && tr) truckPicture(tr);
   if (act === 'truck-reached' && tr) truckReached(tr.id);
-  if (act === 'items-delete') {
-    const list = filteredItems();
-    openSheet(`<h2>Delete ${list.length} item${list.length > 1 ? 's' : ''}?</h2>
-      <p class="note-box">This removes the ${list.length} item${list.length > 1 ? 's' : ''} shown in the list, for good. Clients left with no tiles and trucks left empty are removed too. Quotations in SalesDesk are not touched.</p>
-      <label>Type DELETE to confirm<input id="del-word" autocomplete="off" autocapitalize="characters"></label>
-      <div class="btn-row"><button class="btn danger" type="button" data-act="items-delete-go" style="flex:1">Delete</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
-    return;
-  }
+  if (act === 'items-delete') { openDelete(filteredItems().map((i) => i.id), 'shown in the list'); return; }
   if (act === 'items-doc') makeItemsDoc(e.target.closest('[data-act]').dataset.kind);
   if (act === 'share-all') shareText(orderBlocks().map(blockText).join('\n\n────────\n\n'));
   const bi = e.target.closest('[data-b]')?.dataset.b;
@@ -650,6 +658,18 @@ document.addEventListener('click', async (e) => {
   if (act === 'ready-doc') makeReadyDoc(e.target.closest('[data-act]').dataset.kind);
   if (act === 'make-status') makeStatusDoc(e.target.closest('[data-act]').dataset.kind);
 });
+
+// delete items for good (admins only): the ones shown in the list, or the ticked ones
+let delIds = [];
+function openDelete(ids, which) {
+  if (!ids.length) return;
+  delIds = ids;
+  const n = ids.length, s = n > 1 ? 's' : '';
+  openSheet(`<h2>Delete ${n} item${s}?</h2>
+    <p class="note-box">This removes the ${n} item${s} ${which}, for good. Clients left with no tiles and trucks left empty are removed too. Quotations in SalesDesk are not touched.</p>
+    <label>Type DELETE to confirm<input id="del-word" autocomplete="off" autocapitalize="characters"></label>
+    <div class="btn-row"><button class="btn danger" type="button" data-act="items-delete-go" style="flex:1">Delete</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+}
 
 // ---------- orders: brand-wise lists per billing firm, to order and to check ----------
 
@@ -998,16 +1018,19 @@ function renderItems(keepFocus) {
         <select id="i-firm" style="width:auto"><option value="">Both firms</option>${Object.entries(FIRMS).map(([k, n]) => `<option value="${k}"${k === itemFirm ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
       <div class="toolbar chips">${[['open', 'All not delivered', '#032d60'], ...STATUS.map((s) => [s.id, s.label, s.color]), ['all', 'Everything', '#444']].map(([id, l, c]) =>
         `<button type="button" class="chip${itemStatus === id ? ' on' : ''}" data-is="${id}" style="--c:${c}">${esc(l)} <b>${count(id)}</b></button>`).join('')}</div>
-      <div class="total-bar" style="margin:0;border-radius:0"><span>Total</span><b>${esc(t.text)}</b><span class="weight">${t.kg ? `about ${weightText(t.kg)}` : ''}</span></div>
-      ${list.length ? `<table class="tbl stack nochk"><thead><tr><th>Tile</th><th>Client</th><th>Firm</th><th class="r">Qty</th><th>Status</th><th class="r">Weight</th><th class="r">Updated</th></tr></thead><tbody>
-        ${list.map((it) => `<tr class="click" data-item="${it.id}"><td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
+      <div class="total-bar" style="margin:0;border-radius:0"><span>Total</span><b>${esc(t.text)}</b><span class="weight">${t.kg ? `about ${weightText(t.kg)}` : ''}</span>
+        ${list.length ? `<button class="btn small" type="button" data-act="tick-all" style="margin-left:auto">${list.every((i) => checked.has(i.id)) ? 'Untick all' : `Tick all ${list.length}`}</button>` : ''}</div>
+      ${list.length ? `<table class="tbl stack"><thead><tr><th class="chk"><input type="checkbox" data-act="check-all"${list.every((i) => checked.has(i.id)) ? ' checked' : ''} aria-label="Select all"></th><th>Tile</th><th>Client</th><th>Firm</th><th class="r">Qty</th><th>Status</th><th class="r">Weight</th><th class="r">Updated</th></tr></thead><tbody>
+        ${list.map((it) => `<tr class="click${checked.has(it.id) ? ' on' : ''}" data-item="${it.id}"><td class="chk"><input type="checkbox" data-check="${it.id}"${checked.has(it.id) ? ' checked' : ''} aria-label="Select"></td><td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
           <td data-l="Client">${esc(it.client || 'Our stock')} ${roomShown === 'all' ? roomBadge(it.showroom) : ''}</td>
           <td data-l="Firm">${esc(FIRMS[billTo(it)])}</td>
           <td class="r" data-l="Qty">${qtyText(it.qty, it.unit)}${Number(it.qty) > clientQty(it) && it.client ? `<span class="sub">client ${num(clientQty(it))}</span>` : ''}</td>
           <td>${pill(it.status)}${itemNote(it) ? `<span class="sub">${itemNote(it)}</span>` : ''}</td>
           <td class="r" data-l="Weight">${kgOf(it) != null ? `${it.kg_estimated ? '~' : ''}${weightText(kgOf(it))}` : '–'}</td>
           <td class="r" data-l="Updated">${ago(it.updated_at)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">No items match.</p>'}
-    </div>`;
+    </div>
+    <div id="bulk" class="bulk" hidden></div>`;
+  renderBulk();
   const q = $('i-q');
   q.addEventListener('input', () => { itemQuery = q.value; const pos = q.selectionStart; renderItems(); $('i-q').focus(); $('i-q').setSelectionRange(pos, pos); });
   $('i-brand').addEventListener('change', (e) => { itemBrand = e.target.value; renderItems(); });
