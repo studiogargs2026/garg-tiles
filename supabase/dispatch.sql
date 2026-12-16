@@ -45,3 +45,22 @@ grant select, insert, update, delete on public.dispatch_orders to authenticated;
 -- the company the factory bills (Garg's Studio, KP Enterprises or Garg & Sons); empty = the item's showroom.
 -- Order lists are made separately per company so the factory bills each one right (Kirti 2026-12-16).
 alter table public.loading_items add column if not exists bill_to text check (bill_to is null or bill_to in ('gs', 'kp', 'gsn'));
+
+-- Fix (2026-12-16): loading_touch() reads loading_items fields (status, truck_id, qty), which made every
+-- insert into dispatch_orders and loading_trucks fail ("record new has no field truck_id"). Those two
+-- tables now use their own small touch function. Applied live 2026-12-16.
+create or replace function public.dispatch_touch() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare who text;
+begin
+  select coalesce(nullif(a.full_name, ''), p.full_name, p.email) into who
+    from profiles p left join allowed_emails a on a.email = p.email where p.id = auth.uid();
+  new.updated_at := now();
+  new.updated_name := coalesce(who, new.updated_name);
+  return new;
+end;
+$$;
+create or replace trigger dispatch_orders_touch before insert or update on public.dispatch_orders
+  for each row execute function public.dispatch_touch();
+create or replace trigger loading_trucks_touch before insert or update on public.loading_trucks
+  for each row execute function public.dispatch_touch();
