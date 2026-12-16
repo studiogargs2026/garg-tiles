@@ -5,6 +5,8 @@
 // filled here. Bathroom fittings are not sent (the Dispatch app is for tiles).
 // Step 1 is the Sales Executive's stock check (Kirti 2026-12-16): every new product is marked "In our
 // stock", "To order" or "Part in stock" before it can go; the dispatch team then orders the rest.
+// What is in our stock is NOT sent (Kirti 2026-12-16): it is only remembered on the quotation item
+// (it.dsStock = { key, qty }), so a later "Send changes" knows those boxes were already checked.
 views.push('dsend-view');
 
 let dsLines = [];         // the products on the send screen
@@ -74,9 +76,12 @@ async function openDispatchSend() {
   for (const r of rows) if (r.quote_key && Number(r.client_qty ?? r.qty) > 0) (byKey.get(r.quote_key) || byKey.set(r.quote_key, []).get(r.quote_key)).push(r);
   for (const l of dsLines) {
     const prev = byKey.get(l.key);
-    l.sent = !!prev;
+    const st = l.it.dsStock?.key === l.key ? Number(l.it.dsStock.qty) || 0 : 0;
     l.prev = prev || null;
-    l.was = prev ? prev.reduce((s, r) => s + Number(r.client_qty ?? r.qty), 0) : 0;
+    l.stockOnly = !prev && st > 0 && Math.abs(st - l.qty) < 0.001;     // all of it in our stock, nothing sent
+    l.stockQty = prev || l.stockOnly ? st : 0;
+    l.sent = !!prev || l.stockOnly;
+    l.was = (prev ? prev.reduce((s, r) => s + Number(r.client_qty ?? r.qty), 0) : 0) + l.stockQty;
     l.changed = !!prev && Math.abs(l.was - l.qty) > 0.001;
   }
   const keys = new Set(dsLines.map((l) => l.key));
@@ -96,7 +101,8 @@ function dsRender() {
       <div class="ds-top"><b>${esc(l.name)}</b><span class="muted">${esc([l.area, l.size && (/cm$/.test(l.size) ? printedSize(l.size) : l.size), l.finish].filter(Boolean).join(' · '))}</span>
         <span class="ds-qty">${ldNum(l.qty)} ${l.unit === 'box' ? 'box' : l.unit === 'sqft' ? 'sq ft' : 'pcs'}</span></div>
       ${l.changed ? `<p class="ds-chg">Quantity changed: ${ldNum(l.was)} → ${ldNum(l.qty)}. DispatchDesk will be updated.</p>`
-        : l.sent ? '<p class="muted">Already in DispatchDesk, no change</p>' : `<div class="qty-row">
+        : l.stockOnly ? '<p class="muted">In our stock: not sent to DispatchDesk</p>'
+        : l.sent ? `<p class="muted">Already in DispatchDesk, no change${l.stockQty ? ` (${ldNum(l.stockQty)} from our stock)` : ''}</p>` : `<div class="qty-row">
         <label>Brand<input data-ds-f="brand" value="${esc(l.brand)}" placeholder="needed"${l.brand ? '' : ' class="need"'}></label>
         <label>Weight of 1 box, kg<input data-ds-f="kg" type="number" inputmode="decimal" value="${l.kg ?? ''}" placeholder="needed"${l.kg ? '' : ' class="need"'}></label>
       </div>${l.est ? '<p class="muted ds-est">Weight worked out from size and thickness. Change it if the box says otherwise.</p>' : ''}
@@ -137,7 +143,7 @@ $('ds-list').addEventListener('input', (e) => {
 // Wants less: the client's share goes down and the rest becomes our stock.
 async function dsApplyChanges(changed, room, client, dispatchId) {
   for (const l of changed) {
-    let need = l.qty;
+    let need = Math.max(0, l.qty - (l.stockQty || 0));   // boxes in our stock were never sent
     const rows = [...l.prev].sort((a, b) => (a.status === 'to_order') - (b.status === 'to_order'));
     for (const r of rows) {
       const cq = Number(r.client_qty ?? r.qty), q = Number(r.qty);
@@ -190,6 +196,19 @@ async function dsSend() {
   $('ds-msg').textContent = 'Sending…';
   try {
     const room = roomOf(sel);
+    const sendable = todo.filter((l) => l.stock !== 'stock');
+    // everything new is in our stock and nothing else changed: DispatchDesk gets nothing
+    if (!sendable.length && !changed.length && !dsGone.length) {
+      for (const l of todo) { l.it.brand = l.brand; l.it.kgBox = l.kg; l.it.dsStock = { key: l.key, qty: l.qty }; l.sent = true; l.stockOnly = true; l.stockQty = l.qty; }
+      await saveSelection(true);
+      dsRender();
+      $('ds-msg').textContent = '';
+      $('ds-send').hidden = true;
+      $('ds-done').hidden = false;
+      $('ds-open').hidden = true;
+      $('ds-done-text').textContent = `${todo.length === 1 ? 'This product is' : `All ${todo.length} products are`} in our stock, so nothing was sent to DispatchDesk.`;
+      return;
+    }
     const head = { client: sel.client.trim(), phone: sel.data.phone || null, address: sel.data.address || null, quote_no: sel.quote_no || null };
     let id = dsOrder?.id;
     if (id) {
@@ -203,10 +222,9 @@ async function dsSend() {
     const row = (l, qty, status) => ({ showroom: room, client: head.client, brand: l.brand, tile_id: l.tile_id, offer_id: l.offer_id || null,
       name: l.name, size: l.size || null, finish: l.finish || null, qty, client_qty: qty, unit: l.unit,
       box_sqft: l.box_sqft, pcs_per_box: l.pcs, kg_per_box: l.kg, kg_estimated: !!l.est, status, dispatch_id: id, quote_key: l.key });
-    // the stock check: in stock, to order, or split in two lines
-    const rows = todo.flatMap((l) => l.stock === 'stock' ? [row(l, l.qty, 'in_stock')] : l.stock === 'order' ? [row(l, l.qty, 'to_order')]
-      : [row(l, l.inStock, 'in_stock'), row(l, Math.round((l.qty - l.inStock) * 100) / 100, 'to_order')]);
-    const toOrder = todo.filter((l) => l.stock !== 'stock').length;
+    // the stock check: only what must be ordered goes; the part in our stock stays in SalesDesk
+    const rows = sendable.map((l) => row(l, l.stock === 'part' ? Math.round((l.qty - l.inStock) * 100) / 100 : l.qty, 'to_order'));
+    const toOrder = sendable.length, inStock = todo.length - toOrder;
     const gone = dsGone.length;
     if (rows.length) { const { error } = await db.from('loading_items').insert(rows); if (error) throw error; }
     await dsApplyChanges(changed, room, head.client, id);
@@ -214,8 +232,13 @@ async function dsSend() {
     dsGone = [];
     changed.forEach((l) => { l.changed = false; });
     // keep the brand and weight typed here on the quotation too
-    for (const l of todo) { l.it.brand = l.brand; l.it.kgBox = l.kg; }
-    todo.forEach((l) => (l.sent = true));
+    for (const l of todo) {
+      l.it.brand = l.brand; l.it.kgBox = l.kg;
+      l.stockQty = l.stock === 'stock' ? l.qty : l.stock === 'part' ? l.inStock : 0;
+      l.it.dsStock = l.stockQty ? { key: l.key, qty: l.stockQty } : null;
+      l.stockOnly = l.stock === 'stock';
+      l.sent = true;
+    }
     await saveSelection(true);
     dsRender();
     $('ds-msg').textContent = '';
@@ -223,8 +246,8 @@ async function dsSend() {
     $('ds-done').hidden = false;
     $('ds-open').href = `dispatch/?client=${id}`;
     $('ds-open').hidden = !isAdmin;
-    $('ds-done-text').textContent = todo.length && !changed.length ? `${todo.length} product${todo.length > 1 ? 's' : ''} sent to DispatchDesk for ${head.client}. ${toOrder ? `${toOrder} to order: the dispatch team will order ${toOrder > 1 ? 'them' : 'it'} from the factory.` : 'All are in our stock.'}`
-      : `DispatchDesk updated for ${head.client}: ${[rows.length && `${todo.length} new`, changed.length && `${changed.length} changed`, gone && `${gone} taken off`].filter(Boolean).join(', ')}.`;
+    $('ds-done-text').textContent = todo.length && !changed.length ? `${toOrder} product${toOrder > 1 ? 's' : ''} to order sent to DispatchDesk for ${head.client}. The dispatch team will order ${toOrder > 1 ? 'them' : 'it'} from the factory.${inStock ? ` ${inStock} in our stock ${inStock > 1 ? 'were' : 'was'} not sent.` : ''}`
+      : `DispatchDesk updated for ${head.client}: ${[rows.length && `${toOrder} new`, changed.length && `${changed.length} changed`, gone && `${gone} taken off`].filter(Boolean).join(', ')}.`;
   } catch (err) {
     $('ds-msg').textContent = /permission|policy|denied/i.test(err?.message || '') ? 'This quotation belongs to another showroom. Ask an admin to send it.'
       : 'Could not send. Check your internet and try again.';
