@@ -7,7 +7,7 @@
 // stock", "To order" or "Part in stock" before it can go; the dispatch team then orders the rest.
 // What is in our stock is NOT sent (Kirti 2026-12-16): it is only remembered on the quotation item
 // (it.dsStock = { key, qty }), so a later "Send changes" knows those boxes were already checked.
-views.push('dsend-view');
+views.push('dsend-view', 'sent-view');
 
 let dsLines = [];         // the products on the send screen
 let dsOrder = null;       // the dispatch_orders row when this quotation was sent before
@@ -259,3 +259,63 @@ async function dsSend() {
 $('sel-dispatch').addEventListener('click', () => openDispatchSend().catch(() => alert('Could not open. Check your internet and try again.')));
 $('ds-send').addEventListener('click', dsSend);
 $('ds-back').addEventListener('click', () => history.back());
+
+// "Sent" in the bottom bar (Kirti 2026-12-16): the orders sent to Dispatch, with quote no., client and
+// value, and how far the tiles have got. Sales Executives see their showroom's; admins see all.
+const SENT_STAGE = [['to_order', 'to order'], ['ordered', 'under production'], ['not_ready', 'under production'], ['ready', 'ready'], ['pending', 'ready'],
+  ['loaded', 'dispatched'], ['received', 'in godown'], ['in_stock', 'in godown'], ['delivered', 'delivered']];
+let sentRows = [];
+
+async function openSentOrders() {
+  if (current === 'selection-view') leftSelection();
+  show('sent-view');
+  $('sent-dd').hidden = !isAdmin;
+  $('sent-list').innerHTML = '<li class="muted">Loading…</li>';
+  $('sent-total').textContent = '';
+  const { data: orders, error } = await db.from('dispatch_orders').select('id, selection_id, client, quote_no, showroom, approved_at, status').order('approved_at', { ascending: false }).limit(500);
+  if (error) { $('sent-list').innerHTML = '<li class="error">Could not load. Check your internet.</li>'; return; }
+  const selIds = [...new Set((orders || []).map((o) => o.selection_id).filter(Boolean))];
+  const ids = (orders || []).map((o) => o.id);
+  const [sels, its] = await Promise.all([
+    selIds.length ? db.from('selections').select('id, total, quote_no, client').in('id', selIds) : { data: [] },
+    ids.length ? db.from('loading_items').select('dispatch_id, status, qty').in('dispatch_id', ids) : { data: [] },
+  ]);
+  const selBy = new Map((sels.data || []).map((s) => [s.id, s]));
+  sentRows = (orders || []).map((o) => {
+    const s = selBy.get(o.selection_id);
+    const stages = {};
+    for (const it of (its.data || []).filter((i) => i.dispatch_id === o.id)) {
+      const st = (SENT_STAGE.find(([k]) => k === it.status) || [, it.status])[1];
+      stages[st] = (stages[st] || 0) + 1;
+    }
+    return { ...o, quote_no: s?.quote_no || o.quote_no, client: s?.client || o.client, total: s?.total ?? null, stages };
+  });
+  showSentOrders();
+}
+
+function showSentOrders() {
+  const words = $('sent-search').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const rows = sentRows.filter((o) => words.every((w) => [o.client, o.quote_no].join(' ').toLowerCase().includes(w)));
+  const value = rows.reduce((t, o) => t + (Number(o.total) || 0), 0);
+  $('sent-total').innerHTML = rows.length ? `<b>${rows.length}</b> order${rows.length > 1 ? 's' : ''}${value ? ` · total value <b>₹${money(value)}</b>` : ''}` : '';
+  const order = SENT_STAGE.map(([, w]) => w).filter((w, i, a) => a.indexOf(w) === i);
+  $('sent-list').innerHTML = rows.length ? rows.map((o) => `<li class="card sel-row"><button data-sent="${o.selection_id || ''}">
+      <span><b>${esc(o.client)}</b>${isAdmin ? `<span class="room-tag ${roomOf(o)}">${SHOWROOMS[roomOf(o)].code}</span>` : ''}${o.status === 'done' ? '<span class="sent-done">Done</span>' : ''}</span>
+      <span class="muted">${o.quote_no ? `Quote ${esc(o.quote_no)} · ` : ''}${o.total != null ? `₹${money(o.total)} · ` : ''}Sent ${new Date(o.approved_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })}</span>
+      <span class="sent-stages">${Object.keys(o.stages).length ? order.filter((w) => o.stages[w]).map((w) => `<i class="st-${w.replace(/ /g, '-')}">${o.stages[w]} ${w}</i>`).join('') : '<i>nothing to order</i>'}</span>
+    </button></li>`).join('') : `<li class="muted">${sentRows.length ? 'No order matches this search.' : 'Nothing sent to Dispatch yet.'}</li>`;
+}
+
+$('nav-load').addEventListener('click', () => openSentOrders());
+$('sent-search').addEventListener('input', showSentOrders);
+$('sent-list').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-sent]');
+  if (!b) return;
+  if (!b.dataset.sent) return alert('This order did not come from a quotation.');
+  const { data, error } = await db.from('selections').select('*').eq('id', b.dataset.sent).single();
+  if (error) return alert('Could not open this quotation. It may belong to another Sales Executive.');
+  sel = { ...data, data: { ...blankSelection().data, ...data.data } };
+  renderSelection();
+  draftNote('');
+  show('selection-view');
+});
