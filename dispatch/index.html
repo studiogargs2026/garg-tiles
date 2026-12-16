@@ -11,7 +11,7 @@
   <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="dispatch.css?v=1">
+  <link rel="stylesheet" href="dispatch.css?v=3">
 </head>
 <body>
   <header class="top">
@@ -27,6 +27,8 @@
     <nav id="tabs" class="tabs" hidden>
       <a href="#/dashboard" data-tab="dashboard">Dashboard</a>
       <a href="#/clients" data-tab="clients">Clients</a>
+      <a href="#/orders" data-tab="orders">Orders</a>
+      <a href="#/items" data-tab="items">All items</a>
       <a href="#/ready" data-tab="ready">Ready to load</a>
       <a href="../" class="tab-out">SalesDesk &#8599;</a>
     </nav>
@@ -58,6 +60,8 @@
     <section id="v-dashboard" class="view" hidden></section>
     <section id="v-clients" class="view" hidden></section>
     <section id="v-client" class="view" hidden></section>
+    <section id="v-orders" class="view" hidden></section>
+    <section id="v-items" class="view" hidden></section>
     <section id="v-ready" class="view" hidden></section>
     <p id="loading" class="muted center" hidden>Loading…</p>
   </main>
@@ -69,6 +73,6 @@
   <script src="../vendor/supabase.js"></script>
   <script src="../config.js?v=61"></script>
   <script src="../vendor/jspdf.umd.min.js" defer></script>
-  <script src="dispatch.js?v=1"></script>
+  <script src="dispatch.js?v=5"></script>
 </body>
 </html>

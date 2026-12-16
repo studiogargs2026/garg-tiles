@@ -244,7 +244,9 @@ function ldSelBar() {
   $('ld-selall').hidden = !ldShownItems().length;
 }
 
-$('nav-load').addEventListener('click', openLoading);
+// the Loading tab was replaced by DispatchDesk (Kirti 2026-12-16): the bottom bar button opens dispatch/.
+// The helpers here (weights, sizes) are still used by dispatch-send.js.
+$('nav-load').addEventListener('click', () => { location.href = 'dispatch/'; });
 $('ld-room').addEventListener('change', async () => { ldRoomShown = $('ld-room').value; ldChecked.clear(); if (await ldLoad()) ldRender(); });
 $('ld-brand').addEventListener('change', ldRender);
 $('ld-group').addEventListener('change', ldRender);

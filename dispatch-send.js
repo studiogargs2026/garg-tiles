@@ -7,6 +7,7 @@ views.push('dsend-view');
 
 let dsLines = [];         // the products on the send screen
 let dsOrder = null;       // the dispatch_orders row when this quotation was sent before
+let dsGone = [];          // rows in DispatchDesk whose line is no longer on the quotation
 
 function dsIsFitting(it) { return isFit(it) || (it.kind === 'other' && it.role === 'Fitting'); }
 
@@ -25,7 +26,7 @@ function dsCollect() {
     } else if (it.kind === 'other' && (it.desc || '').trim()) {
       const boxes = Number(it.boxes) || 0;
       const unit = boxes ? 'box' : it.unit === 'Sqft' ? 'sqft' : 'pcs';
-      out.push({ it, area: area.name || `Area ${ai + 1}`, key: `${area.name || ai}|o${ii}|${it.desc.trim().toLowerCase()}|${it.size || ''}`,
+      out.push({ it, area: area.name || `Area ${ai + 1}`, key: `${area.name || ai}|o|${it.desc.trim().toLowerCase()}|${(it.size || '').trim()}`,
         tile_id: null, name: it.desc.trim(), brand: (it.brand || '').trim(), size: (it.size || '').trim(), finish: '',
         qty: boxes || Number(it.qty) || 0, unit, box_sqft: otherBoxSqft(it), pcs: Number(it.pcs) || null,
         kg: Number(it.kgBox) > 0 ? Number(it.kgBox) : null, est: false });
@@ -60,13 +61,24 @@ async function openDispatchSend() {
   await db.rpc('set_my_showroom', { p_showroom: showroom });
   const [{ data: order }] = await Promise.all([db.from('dispatch_orders').select('id, approved_at').eq('selection_id', sel.id).maybeSingle()]);
   dsOrder = order || null;
-  let sent = new Set();
+  let rows = [];
   if (dsOrder) {
-    const { data } = await db.from('loading_items').select('quote_key').eq('dispatch_id', dsOrder.id);
-    sent = new Set((data || []).map((r) => r.quote_key));
+    const { data } = await db.from('loading_items').select('id, quote_key, name, qty, client_qty, unit, status, note').eq('dispatch_id', dsOrder.id);
+    rows = data || [];
   }
   dsLines = dsCollect();
-  dsLines.forEach((l) => (l.sent = sent.has(l.key)));
+  // what changed since it was sent: new lines, new quantities, and lines taken off the quotation
+  const byKey = new Map();
+  for (const r of rows) if (r.quote_key && Number(r.client_qty ?? r.qty) > 0) (byKey.get(r.quote_key) || byKey.set(r.quote_key, []).get(r.quote_key)).push(r);
+  for (const l of dsLines) {
+    const prev = byKey.get(l.key);
+    l.sent = !!prev;
+    l.prev = prev || null;
+    l.was = prev ? prev.reduce((s, r) => s + Number(r.client_qty ?? r.qty), 0) : 0;
+    l.changed = !!prev && Math.abs(l.was - l.qty) > 0.001;
+  }
+  const keys = new Set(dsLines.map((l) => l.key));
+  dsGone = [...byKey.entries()].filter(([k]) => !keys.has(k)).flatMap(([, rs]) => rs);
   await dsFillWeights(dsLines);
   dsRender();
 }
@@ -74,17 +86,21 @@ async function openDispatchSend() {
 function dsRender() {
   const fits = sel.data.areas.flatMap((a) => a.items).filter(dsIsFitting).length;
   $('ds-before').innerHTML = dsOrder
-    ? `<p class="ds-note">Sent to DispatchDesk before, on ${new Date(dsOrder.approved_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}. Only products added since then will be sent now.</p>` : '';
+    ? `<p class="ds-note">Sent to DispatchDesk before, on ${new Date(dsOrder.approved_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}. If the client changed the order, the changes below will be sent.</p>` : '';
+  $('ds-send').textContent = dsOrder ? 'Send changes to DispatchDesk' : 'Send to DispatchDesk';
   $('ds-fits').textContent = fits ? `${fits} bathroom fitting${fits > 1 ? 's are' : ' is'} not sent (Dispatch is for tiles).` : '';
   if (!dsLines.length) { $('ds-list').innerHTML = '<p class="muted">This quotation has no tiles to send.</p>'; $('ds-send').hidden = true; return; }
-  $('ds-list').innerHTML = dsLines.map((l, i) => `<div class="ds-line${l.sent ? ' sent' : ''}" data-ds="${i}">
+  $('ds-list').innerHTML = dsLines.map((l, i) => `<div class="ds-line${l.sent && !l.changed ? ' sent' : ''}" data-ds="${i}">
       <div class="ds-top"><b>${esc(l.name)}</b><span class="muted">${esc([l.area, l.size && (/cm$/.test(l.size) ? printedSize(l.size) : l.size), l.finish].filter(Boolean).join(' · '))}</span>
         <span class="ds-qty">${ldNum(l.qty)} ${l.unit === 'box' ? 'box' : l.unit === 'sqft' ? 'sq ft' : 'pcs'}</span></div>
-      ${l.sent ? '<p class="muted">Already in DispatchDesk</p>' : `<div class="qty-row">
+      ${l.changed ? `<p class="ds-chg">Quantity changed: ${ldNum(l.was)} → ${ldNum(l.qty)}. DispatchDesk will be updated.</p>`
+        : l.sent ? '<p class="muted">Already in DispatchDesk, no change</p>' : `<div class="qty-row">
         <label>Brand<input data-ds-f="brand" value="${esc(l.brand)}" placeholder="needed"${l.brand ? '' : ' class="need"'}></label>
         <label>Weight of 1 box, kg<input data-ds-f="kg" type="number" inputmode="decimal" value="${l.kg ?? ''}" placeholder="needed"${l.kg ? '' : ' class="need"'}></label>
       </div>${l.est ? '<p class="muted ds-est">Weight worked out from size and thickness. Change it if the box says otherwise.</p>' : ''}`}
-    </div>`).join('');
+    </div>`).join('') + (dsGone.length ? `<div class="ds-line ds-gone"><b>Taken off the quotation</b>
+      ${dsGone.map((r) => `<p>${esc(r.name)} · ${ldNum(r.client_qty ?? r.qty)} ${r.unit === 'sqft' ? 'sq ft' : r.unit}</p>`).join('')}
+      <p class="muted">Not ordered yet: removed from DispatchDesk. Already ordered: kept as our stock.</p></div>` : '');
 }
 
 $('ds-list').addEventListener('input', (e) => {
@@ -96,9 +112,48 @@ $('ds-list').addEventListener('input', (e) => {
   e.target.classList.toggle('need', !(f === 'brand' ? l.brand : l.kg));
 });
 
+// a new quantity for a line already in DispatchDesk. Not ordered yet: the order follows (extra boxes
+// for our stock stay). Already ordered and the client wants more: the extra goes in as a new line to order.
+// Wants less: the client's share goes down and the rest becomes our stock.
+async function dsApplyChanges(changed, room, client, dispatchId) {
+  for (const l of changed) {
+    let need = l.qty;
+    const rows = [...l.prev].sort((a, b) => (a.status === 'to_order') - (b.status === 'to_order'));
+    for (const r of rows) {
+      const cq = Number(r.client_qty ?? r.qty), q = Number(r.qty);
+      const isLast = r === rows[rows.length - 1];
+      let patch;
+      if (r.status === 'to_order' && isLast) patch = { client_qty: need, qty: Math.max(need, need + (q - cq)) };
+      else { const give = Math.min(need, q); patch = { client_qty: give }; }
+      need -= patch.client_qty;
+      const { error } = await db.from('loading_items').update(patch).eq('id', r.id);
+      if (error) throw error;
+    }
+    if (need > 0.001) {
+      const r = l.prev[0];
+      const { data: full } = await db.from('loading_items').select('*').eq('id', r.id).single();
+      const { id, created_at, updated_at, updated_name, log, created_by, truck_id, order_no, ready_by, ...copy } = full;
+      const { error } = await db.from('loading_items').insert({ ...copy, qty: need, client_qty: need, status: 'to_order', note: 'Client added more after the order' });
+      if (error) throw error;
+    }
+  }
+}
+
+// lines taken off the quotation: not ordered yet -> removed; already ordered -> kept as our stock
+async function dsTakeOff(rows) {
+  const day = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  for (const r of rows) {
+    const extra = Number(r.qty) - Number(r.client_qty ?? r.qty);
+    const res = r.status === 'to_order' && extra <= 0 ? await db.from('loading_items').delete().eq('id', r.id)
+      : await db.from('loading_items').update({ client_qty: 0, note: [r.note, `Client took this off on ${day}; now our stock`].filter(Boolean).join(' · ') }).eq('id', r.id);
+    if (res.error) throw res.error;
+  }
+}
+
 async function dsSend() {
   const todo = dsLines.filter((l) => !l.sent);
-  if (!todo.length) { $('ds-msg').textContent = 'Everything in this quotation is already in DispatchDesk.'; return; }
+  const changed = dsLines.filter((l) => l.changed);
+  if (!todo.length && !changed.length && !dsGone.length) { $('ds-msg').textContent = 'Everything in this quotation is already in DispatchDesk.'; return; }
   const missing = todo.filter((l) => !l.brand || !l.kg || !(l.qty > 0));
   if (missing.length) {
     document.querySelectorAll('#ds-list input').forEach((i) => i.classList.toggle('need', !i.value.trim()));
@@ -122,8 +177,12 @@ async function dsSend() {
     const rows = todo.map((l) => ({ showroom: room, client: head.client, brand: l.brand, tile_id: l.tile_id, offer_id: l.offer_id || null,
       name: l.name, size: l.size || null, finish: l.finish || null, qty: l.qty, client_qty: l.qty, unit: l.unit,
       box_sqft: l.box_sqft, pcs_per_box: l.pcs, kg_per_box: l.kg, kg_estimated: !!l.est, status: 'to_order', dispatch_id: id, quote_key: l.key }));
-    const { error } = await db.from('loading_items').insert(rows);
-    if (error) throw error;
+    const gone = dsGone.length;
+    if (rows.length) { const { error } = await db.from('loading_items').insert(rows); if (error) throw error; }
+    await dsApplyChanges(changed, room, head.client, id);
+    await dsTakeOff(dsGone);
+    dsGone = [];
+    changed.forEach((l) => { l.changed = false; });
     // keep the brand and weight typed here on the quotation too
     for (const l of todo) { l.it.brand = l.brand; l.it.kgBox = l.kg; }
     todo.forEach((l) => (l.sent = true));
@@ -133,7 +192,8 @@ async function dsSend() {
     $('ds-send').hidden = true;
     $('ds-done').hidden = false;
     $('ds-open').href = `dispatch/?client=${id}`;
-    $('ds-done-text').textContent = `${rows.length} product${rows.length > 1 ? 's' : ''} sent to DispatchDesk for ${head.client}. Mark there which are in our stock and which to order.`;
+    $('ds-done-text').textContent = rows.length && !changed.length ? `${rows.length} product${rows.length > 1 ? 's' : ''} sent to DispatchDesk for ${head.client}. Mark there which are in our stock and which to order.`
+      : `DispatchDesk updated for ${head.client}: ${[rows.length && `${rows.length} new`, changed.length && `${changed.length} changed`, gone && `${gone} taken off`].filter(Boolean).join(', ')}.`;
   } catch (err) {
     $('ds-msg').textContent = /permission|policy|denied/i.test(err?.message || '') ? 'This quotation belongs to another showroom. Ask an admin to send it.'
       : 'Could not send. Check your internet and try again.';

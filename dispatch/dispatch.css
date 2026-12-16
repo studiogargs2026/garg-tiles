@@ -175,3 +175,17 @@ label input, label select, label textarea { margin-top: 4px; }
 .room-pick button { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line-2); background: #fff; border-radius: 6px; padding: 10px; font: inherit; font-weight: 600; text-align: left; }
 .room-pick img { width: 44px; height: 44px; object-fit: contain; }
 @media (max-width: 560px) { .who { display: none; } }
+.p-row { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+.p-on { display: flex; gap: 8px; align-items: flex-start; color: var(--ink); margin-bottom: 6px; }
+.p-on input { width: 18px; height: 18px; flex: none; margin-top: 2px; }
+.p-row select { margin: 0 0 4px; }
+.p-note { font-size: .78rem; margin: 2px 0; }
+.btn.danger { color: var(--red); border-color: #f0b8b8; }
+.bgroup .sub b { font-size: inherit; }
+@media (max-width: 560px) { .p-row .two { flex-direction: column; gap: 0; } }
+.p-pic { margin: 6px 0 4px; }
+.toolbar.chips { gap: 6px; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+.chip { flex: none; border: 1px solid var(--line-2); background: #fff; border-radius: 999px; padding: 5px 11px; font: inherit; font-size: .8rem; color: var(--ink); border-left: 4px solid var(--c); }
+.chip b { margin-left: 4px; }
+.chip.on { background: var(--c); color: #fff; border-color: var(--c); }
+@media (min-width: 1000px) { .toolbar.chips { flex-wrap: wrap; } }
