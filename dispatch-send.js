@@ -74,13 +74,13 @@ async function openDispatchSend() {
 function dsRender() {
   const fits = sel.data.areas.flatMap((a) => a.items).filter(dsIsFitting).length;
   $('ds-before').innerHTML = dsOrder
-    ? `<p class="ds-note">Sent to Dispatch before, on ${new Date(dsOrder.approved_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}. Only products added since then will be sent now.</p>` : '';
+    ? `<p class="ds-note">Sent to DispatchDesk before, on ${new Date(dsOrder.approved_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}. Only products added since then will be sent now.</p>` : '';
   $('ds-fits').textContent = fits ? `${fits} bathroom fitting${fits > 1 ? 's are' : ' is'} not sent (Dispatch is for tiles).` : '';
   if (!dsLines.length) { $('ds-list').innerHTML = '<p class="muted">This quotation has no tiles to send.</p>'; $('ds-send').hidden = true; return; }
   $('ds-list').innerHTML = dsLines.map((l, i) => `<div class="ds-line${l.sent ? ' sent' : ''}" data-ds="${i}">
       <div class="ds-top"><b>${esc(l.name)}</b><span class="muted">${esc([l.area, l.size && (/cm$/.test(l.size) ? printedSize(l.size) : l.size), l.finish].filter(Boolean).join(' · '))}</span>
         <span class="ds-qty">${ldNum(l.qty)} ${l.unit === 'box' ? 'box' : l.unit === 'sqft' ? 'sq ft' : 'pcs'}</span></div>
-      ${l.sent ? '<p class="muted">Already in Dispatch</p>' : `<div class="qty-row">
+      ${l.sent ? '<p class="muted">Already in DispatchDesk</p>' : `<div class="qty-row">
         <label>Brand<input data-ds-f="brand" value="${esc(l.brand)}" placeholder="needed"${l.brand ? '' : ' class="need"'}></label>
         <label>Weight of 1 box, kg<input data-ds-f="kg" type="number" inputmode="decimal" value="${l.kg ?? ''}" placeholder="needed"${l.kg ? '' : ' class="need"'}></label>
       </div>${l.est ? '<p class="muted ds-est">Weight worked out from size and thickness. Change it if the box says otherwise.</p>' : ''}`}
@@ -98,7 +98,7 @@ $('ds-list').addEventListener('input', (e) => {
 
 async function dsSend() {
   const todo = dsLines.filter((l) => !l.sent);
-  if (!todo.length) { $('ds-msg').textContent = 'Everything in this quotation is already in Dispatch.'; return; }
+  if (!todo.length) { $('ds-msg').textContent = 'Everything in this quotation is already in DispatchDesk.'; return; }
   const missing = todo.filter((l) => !l.brand || !l.kg || !(l.qty > 0));
   if (missing.length) {
     document.querySelectorAll('#ds-list input').forEach((i) => i.classList.toggle('need', !i.value.trim()));
@@ -133,7 +133,7 @@ async function dsSend() {
     $('ds-send').hidden = true;
     $('ds-done').hidden = false;
     $('ds-open').href = `dispatch/?client=${id}`;
-    $('ds-done-text').textContent = `${rows.length} product${rows.length > 1 ? 's' : ''} sent to Dispatch for ${head.client}. Mark there which are in our stock and which to order.`;
+    $('ds-done-text').textContent = `${rows.length} product${rows.length > 1 ? 's' : ''} sent to DispatchDesk for ${head.client}. Mark there which are in our stock and which to order.`;
   } catch (err) {
     $('ds-msg').textContent = /permission|policy|denied/i.test(err?.message || '') ? 'This quotation belongs to another showroom. Ask an admin to send it.'
       : 'Could not send. Check your internet and try again.';
