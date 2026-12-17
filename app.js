@@ -145,8 +145,6 @@ async function enterApp() {
   const { data } = await db.rpc('is_admin');
   isAdmin = data === true;
   $('admin').hidden = !isAdmin;
-  // DispatchDesk is for the dispatch team only (Kirti 2026-12-16): Sales Executives don't see the button
-  $('nav-load').hidden = !isAdmin;
 }
 
 let signingUp = false;

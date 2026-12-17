@@ -421,3 +421,15 @@ body.ld-mode .ghost.ld-del { border-color: var(--error); color: var(--error); }
 .ds-stock button.on { background: #1f7a4d; border-color: #1f7a4d; color: #fff; font-weight: 600; }
 .ds-stock button[data-ds-stock="order"].on { background: #c2410c; border-color: #c2410c; }
 .ds-stock button[data-ds-stock="part"].on { background: #0b5cad; border-color: #0b5cad; }
+.sent-total { margin: 4px 0 10px; }
+.sent-stages { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.sent-stages i { font-style: normal; font-size: .75rem; font-weight: 600; padding: 2px 8px; border-radius: 10px; background: #eee; color: #333; }
+.sent-stages .st-to-order { background: #efe6fb; color: #5a1ba9; }
+.sent-stages .st-under-production { background: #e5f0fb; color: #0b5cad; }
+.sent-stages .st-ready { background: #e3f4ea; color: #1f7a4d; }
+.sent-stages .st-dispatched { background: #dff3f1; color: #0b827c; }
+.sent-stages .st-in-godown, .sent-stages .st-delivered { background: #ececec; color: #444; }
+.sent-done { margin-left: 6px; font-size: .72rem; font-weight: 700; color: #1f7a4d; }
+.sent-dd { display: block; margin-top: 14px; text-align: center; }
+#sent-search { width: 100%; }
+#sent-list .sel-row button { flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
