@@ -248,7 +248,8 @@ function renderDashboard() {
   const late = list.filter((i) => i.status === 'not_ready' && i.ready_by && i.ready_by < new Date().toISOString().slice(0, 10));
   const attention = open.filter((c) => c.items.some((i) => i.status === 'to_order') || c.items.some((i) => late.includes(i)))
     .sort((a, b) => (a.updated > b.updated ? 1 : -1)).slice(0, 8);
-  const brands = groupBy(readyIts, (i) => i.brand || 'No brand').slice(0, 6);
+  const brands = groupBy(readyIts, (i) => i.brand || 'No brand');
+  readyBrands = new Map(brands); for (const b of [...readyTick]) if (!readyBrands.has(b)) readyTick.delete(b);
 
   $('v-dashboard').innerHTML = `
     <div class="card"><div class="page-h"><div class="icon-sq" style="background:#0176d3">&#9638;</div>
@@ -267,15 +268,40 @@ function renderDashboard() {
     <div class="grid2">
       <div class="card"><div class="card-h"><div class="grow"><h2>${roomShown === 'all' ? 'Boxes by showroom' : 'Where the boxes are'}</h2></div></div>
         <div class="card-b">${roomShown === 'all' ? Object.keys(ROOMS).map((r) => roomRow(r)).join('') : statusBar(list) + legend()}${roomShown === 'all' ? legend() : ''}</div></div>
-      <div class="card"><div class="card-h"><div class="grow"><h2>Ready at factory, by brand</h2></div><a class="btn small" href="#/ready">Open</a></div>
-        ${brands.length ? `<table class="tbl"><tbody>${brands.map(([b, its]) => { const t = totals(its); return `<tr class="click" data-go="#/ready"><td><b>${esc(b)}</b><span class="sub">${its.length} line${its.length === 1 ? '' : 's'}</span></td><td class="r">${esc(t.text)}</td><td class="r weight">${t.kg ? weightText(t.kg) : '–'}</td></tr>`; }).join('')}</tbody></table>`
+      <div class="card"><div class="card-h"><div class="grow"><h2>Ready at factory, by brand</h2><span class="sub">Tick brands to add up their weight</span></div>${brands.length ? '<button class="btn small" type="button" data-act="rb-all"></button>' : ''}<a class="btn small" href="#/ready">Open</a></div>
+        ${brands.length ? `<table class="tbl"><tbody>${brands.map(([b, its]) => { const t = totals(its); return `<tr class="click" data-go="#/ready"><td class="chk"><input type="checkbox" data-rbt="${esc(b)}"${readyTick.has(b) ? ' checked' : ''} aria-label="Tick ${esc(b)}"></td><td><b>${esc(b)}</b><span class="sub">${its.length} line${its.length === 1 ? '' : 's'}</span></td><td class="r">${esc(t.text)}</td><td class="r weight">${t.kg ? weightText(t.kg) : '–'}</td></tr>`; }).join('')}</tbody><tfoot id="rb-sum"></tfoot></table>`
           : '<p class="empty">Nothing ready at the factories yet.</p>'}</div>
     </div>
     <div class="card" style="margin-top:12px"><div class="card-h"><div class="grow"><h2>Needs attention</h2><span class="sub">Clients with tiles still to order, or late at the factory</span></div></div>
       ${attention.length ? clientTable(attention) : '<p class="empty">All clear. Nothing waiting to be ordered.</p>'}</div>
     <div class="card"><div class="card-h"><div class="grow"><h2>Latest clients</h2></div><a class="btn small" href="#/clients/all">All clients</a></div>
       ${cl.length ? clientTable(cl.sort((a, b) => (a.updated < b.updated ? 1 : -1)).slice(0, 8)) : '<p class="empty">No clients yet. In SalesDesk, open a quotation and tap "Client approved: send to Dispatch".</p>'}</div>`;
+  renderReadySum();
 }
+
+// dashboard "Ready at factory, by brand": tick brands to see their combined weight (Kirti 2026-12-18)
+let readyBrands = new Map();
+const readyTick = new Set();
+function renderReadySum() {
+  const f = $('rb-sum'); if (!f) return;
+  const all = readyBrands.size && [...readyBrands.keys()].every((b) => readyTick.has(b));
+  const btn = document.querySelector('[data-act="rb-all"]'); if (btn) btn.textContent = all ? 'Untick all' : 'Tick all';
+  document.querySelectorAll('[data-rbt]').forEach((c) => { c.checked = readyTick.has(c.dataset.rbt); c.closest('tr').classList.toggle('on', c.checked); });
+  if (!readyTick.size) { f.innerHTML = ''; return; }
+  const its = [...readyTick].flatMap((b) => readyBrands.get(b) || []); const t = totals(its);
+  f.innerHTML = `<tr class="rb-total"><td></td><td><b>Ticked total</b><span class="sub">${readyTick.size} brand${readyTick.size === 1 ? '' : 's'} · ${its.length} line${its.length === 1 ? '' : 's'}</span></td><td class="r"><b>${esc(t.text)}</b></td><td class="r weight"><b>${t.kg ? weightText(t.kg) : '–'}</b></td></tr>`;
+}
+document.addEventListener('change', (e) => {
+  const c = e.target.closest('[data-rbt]'); if (!c) return;
+  if (c.checked) readyTick.add(c.dataset.rbt); else readyTick.delete(c.dataset.rbt);
+  renderReadySum();
+});
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-act="rb-all"]')) return;
+  const all = [...readyBrands.keys()].every((b) => readyTick.has(b));
+  if (all) readyTick.clear(); else readyBrands.forEach((_, b) => readyTick.add(b));
+  renderReadySum();
+});
 
 function groupBy(list, keyFn) {
   const m = new Map();
@@ -1749,11 +1775,12 @@ $('room-pick').addEventListener('click', (e) => {
 });
 
 // view only: these buttons only show or share, everything else changes something
-const VIEW_ACTS = new Set(['status-doc', 'ready-doc', 'items-doc', 'refresh', 'close', 'truck-share', 'truck-pic']);
+const VIEW_ACTS = new Set(['rb-all', 'status-doc', 'ready-doc', 'items-doc', 'refresh', 'close', 'truck-share', 'truck-pic']);
 function blockedForViewer(e) {
   if (!viewOnly || e.target.closest('#sheet')) return false;
   const b = e.target.closest('[data-act]');
   if (b) return !VIEW_ACTS.has(b.dataset.act);
+  if (e.target.closest('[data-rbt]')) return false;
   return !!e.target.closest('tr[data-item], input[type="checkbox"], [data-achk], [data-agchk], [data-gmsg]');
 }
 ['click', 'change'].forEach((t) => document.addEventListener(t, (e) => {
