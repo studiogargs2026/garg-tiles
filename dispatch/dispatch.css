@@ -211,3 +211,7 @@ label input, label select, label textarea { margin-top: 4px; }
 .appr-banner span { font-size: .85rem; }
 .tab-n { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 9px; background: #e8590c; color: #fff; font-size: .75rem; text-align: center; }
 .sib { margin: 10px 16px; padding: 10px 14px; background: #eef4ff; border-radius: 8px; font-size: .9rem; line-height: 1.6; }
+/* Sales Executive: view only */
+body.view-only #main td.chk, body.view-only #main th.chk, body.view-only #main input[type="checkbox"], body.view-only #main .bulk,
+body.view-only #main [data-act]:not([data-act="status-doc"]):not([data-act="ready-doc"]):not([data-act="items-doc"]):not([data-act="refresh"]):not([data-act="close"]):not([data-act="truck-share"]):not([data-act="truck-pic"]) { display: none !important; }
+body.view-only tr.click { cursor: default; }

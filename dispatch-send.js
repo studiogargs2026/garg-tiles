@@ -245,7 +245,8 @@ async function dsSend() {
     $('ds-send').hidden = true;
     $('ds-done').hidden = false;
     $('ds-open').href = `dispatch/?client=${id}`;
-    $('ds-open').hidden = !isDispatch;
+    $('ds-open').hidden = false;
+    $('ds-open').textContent = isDispatch ? 'Open DispatchDesk' : 'See it in DispatchDesk (view only)';
     $('ds-done-text').textContent = todo.length && !changed.length ? `${toOrder} product${toOrder > 1 ? 's' : ''} to order sent to DispatchDesk for ${head.client}. ${isAdmin ? `The dispatch team will order ${toOrder > 1 ? 'them' : 'it'} from the factory.` : 'An admin will approve, then the dispatch team orders from the factory.'}${inStock ? ` ${inStock} in our stock ${inStock > 1 ? 'were' : 'was'} not sent.` : ''}`
       : `DispatchDesk updated for ${head.client}: ${[rows.length && `${toOrder} new`, changed.length && `${changed.length} changed`, gone && `${gone} taken off`].filter(Boolean).join(', ')}.`;
   } catch (err) {
@@ -269,7 +270,8 @@ let sentRows = [];
 async function openSentOrders() {
   if (current === 'selection-view') leftSelection();
   show('sent-view');
-  $('sent-dd').hidden = !isDispatch;
+  $('sent-dd').hidden = false;
+  $('sent-dd').textContent = isDispatch ? 'Open DispatchDesk' : 'Open DispatchDesk (view only)';
   $('sent-list').innerHTML = '<li class="muted">Loading…</li>';
   $('sent-total').textContent = '';
   const { data: orders, error } = await db.from('dispatch_orders').select('id, selection_id, client, quote_no, showroom, approved_at, status').order('approved_at', { ascending: false }).limit(500);
