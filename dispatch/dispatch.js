@@ -468,7 +468,7 @@ function statusPicker(cur) {
 }
 
 function openItem(id) {
-  const it = items.find((i) => i.id === id);
+  const it = items.find((i) => i.id === id) || pending.find((i) => i.id === id);
   if (!it) return;
   sheetIds = [id]; sheetStatus = it.status;
   const hist = (it.log || []).slice(-6).reverse();
@@ -476,6 +476,9 @@ function openItem(id) {
     <div class="sec"><h3>Status</h3>${statusPicker(it.status)}</div>
     ${truckFields(it.truck_id)}
     <div class="sec">
+      <label>Tile name<input id="s-name" value="${esc(it.name || '')}"></label>
+      <div class="two"><label>Size<input id="s-size" value="${esc(it.size || '')}"></label>
+        <label>Finish<input id="s-fin" value="${esc(it.finish || '')}" placeholder="e.g. Glossy, Matt"></label></div>
       <div class="two"><label>Client needs (${UNIT[it.unit]})<input id="s-cq" type="number" inputmode="decimal" value="${clientQty(it)}"></label>
         <label>Factory order (${UNIT[it.unit]})<input id="s-qty" type="number" inputmode="decimal" value="${num(it.qty).replace(/,/g, '')}"></label></div>
       <p class="muted" style="margin:-4px 0 10px;font-size:.8rem">Order more than the client needs to keep the rest in our stock. Example: client 10, factory order 30.</p>
@@ -486,8 +489,8 @@ function openItem(id) {
         <label>Weight of 1 box, kg<input id="s-kg" type="number" inputmode="decimal" value="${it.kg_per_box ?? ''}"></label></div>
       <label>Note<textarea id="s-note" rows="2">${esc(it.note || '')}</textarea></label>
     </div>
-    <div class="btn-row"><button class="btn brand" type="button" data-act="save-item" style="flex:1">Save</button><button class="btn" type="button" data-act="close">Cancel</button></div>
-    ${it.client ? `<div class="sec"><button class="btn small danger" type="button" data-act="remove-item">Client does not want this tile any more</button>
+    <div class="btn-row">${isAdmin && it.approved === false ? '<button class="btn brand" type="button" data-act="save-item" data-approve="1" style="flex:1">&#10003; Save and approve</button><button class="btn" type="button" data-act="save-item">Save</button>' : '<button class="btn brand" type="button" data-act="save-item" style="flex:1">Save</button>'}<button class="btn" type="button" data-act="close">Cancel</button></div>
+    ${it.client && it.approved !== false ? `<div class="sec"><button class="btn small danger" type="button" data-act="remove-item">Client does not want this tile any more</button>
       <p class="muted" style="font-size:.8rem">Not ordered yet: it is removed. Already ordered: it stays as our stock.</p></div>` : ''}
     ${hist.length ? `<div class="sec"><h3>History</h3><ul class="hist">${hist.map((h) => `<li>${day(h.at)} · ${esc(ST[h.status]?.label || h.status)}${h.by ? ` · ${esc(h.by)}` : ''}</li>`).join('')}</ul></div>` : ''}`);
 }
@@ -514,11 +517,13 @@ $('sheet').addEventListener('click', async (e) => {
   const act = e.target.closest('[data-act]')?.dataset.act;
   if (act === 'close') return closeSheet();
   if (act === 'save-item') {
-    const it = items.find((i) => i.id === sheetIds[0]);
+    const it = items.find((i) => i.id === sheetIds[0]) || pending.find((i) => i.id === sheetIds[0]);
+    if (!$('s-name').value.trim()) return toast('Type the tile name');
     const qty = Number($('s-qty').value), cq = Number($('s-cq').value);
     if (!(qty > 0)) return toast('Type the factory order quantity');
     const patch = { status: sheetStatus, qty, client_qty: cq >= 0 ? Math.min(cq, qty) : null, order_no: $('s-ono').value.trim() || null,
       ready_by: sheetStatus === 'not_ready' ? $('s-rb').value || null : null, note: $('s-note').value.trim() || null,
+      name: $('s-name').value.trim(), size: $('s-size').value.trim() || null, finish: $('s-fin').value.trim() || null,
       brand: $('s-brand').value.trim() || it.brand, kg_per_box: Number($('s-kg').value) > 0 ? Number($('s-kg').value) : it.kg_per_box };
     if (Number($('s-kg').value) > 0 && Number($('s-kg').value) !== Number(it.kg_per_box)) patch.kg_estimated = false;
     if (cq > qty) return toast('The factory order cannot be less than what the client needs');
@@ -527,8 +532,11 @@ $('sheet').addEventListener('click', async (e) => {
     const truck = await sheetTruck(it.showroom);
     if (truck === false) return;
     if (truck) patch.truck_id = truck;
+    const andApprove = !!e.target.closest('[data-approve]');
+    if (andApprove) patch.approved = true;
     e.target.disabled = true;
     const { error } = await db.from('loading_items').update(patch).eq('id', it.id);
+    if (andApprove) apprChecked.delete(it.id);
     e.target.disabled = false;
     if (error) return toast('Could not save. Check your internet.');
     closeSheet(); await load(true); toast('Saved'); route();
@@ -720,6 +728,7 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'appr-all') return approve(pending.filter((i) => roomShown === 'all' || i.showroom === roomShown).map((i) => i.id));
   if (act === 'appr-group') { const g = e.target.closest('[data-g]').dataset.g; return approve(pending.filter((i) => (clientKey(i) || `x${i.id}`) === g).map((i) => i.id)); }
+  if (act === 'appr-edit') return openItem(Number(e.target.closest('[data-i]').dataset.i));
   if (act === 'appr-one') return approve([Number(e.target.closest('[data-i]').dataset.i)]);
   if (act === 'appr-no') {
     const it = pending.find((i) => i.id === Number(e.target.closest('[data-i]').dataset.i));
@@ -814,7 +823,7 @@ function renderApprovals() {
       ${g.items.map((it) => `<tr class="${apprChecked.has(it.id) ? 'on' : ''}">${isAdmin ? `<td class="chk"><input type="checkbox" data-achk="${it.id}"${apprChecked.has(it.id) ? ' checked' : ''} aria-label="Select"></td>` : ''}<td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
         <td data-l="Firm">${esc(FIRMS[billTo(it)])}</td><td class="r" data-l="Qty">${qtyText(it.qty, it.unit)}${it.client && Number(it.qty) > clientQty(it) ? `<span class="sub">client ${num(clientQty(it))}</span>` : ''}</td>
         <td>${pill(it.status)}${it.note ? `<span class="sub">${esc(it.note)}</span>` : ''}</td>
-        ${isAdmin ? `<td class="r"><button class="btn small brand" type="button" data-act="appr-one" data-i="${it.id}">Approve</button> <button class="btn small danger" type="button" data-act="appr-no" data-i="${it.id}">Reject</button></td>` : ''}</tr>`).join('')}
+        ${isAdmin ? `<td class="r"><button class="btn small brand" type="button" data-act="appr-one" data-i="${it.id}">Approve</button> <button class="btn small" type="button" data-act="appr-edit" data-i="${it.id}">Edit</button> <button class="btn small danger" type="button" data-act="appr-no" data-i="${it.id}">Reject</button></td>` : ''}</tr>`).join('')}
       </tbody></table></div>`).join('') : '<div class="card"><p class="empty">Nothing is waiting for approval.</p></div>'}
     ${isAdmin && apprChecked.size ? `<div class="bulk"><b>${apprChecked.size} selected</b>
       <button class="btn small brand" type="button" data-act="appr-ticked">&#10003; Approve</button>
