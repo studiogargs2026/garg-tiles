@@ -215,3 +215,8 @@ label input, label select, label textarea { margin-top: 4px; }
 body.view-only #main td.chk, body.view-only #main th.chk, body.view-only #main input[type="checkbox"], body.view-only #main .bulk,
 body.view-only #main [data-act]:not([data-act="status-doc"]):not([data-act="ready-doc"]):not([data-act="items-doc"]):not([data-act="refresh"]):not([data-act="close"]):not([data-act="truck-share"]):not([data-act="truck-pic"]) { display: none !important; }
 body.view-only tr.click { cursor: default; }
+/* the bar for ticked tiles always sits at the bottom of the window (Kirti could not see it on a Mac) */
+.bulk { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; border-radius: 0; justify-content: center; box-shadow: 0 -4px 16px rgba(0,0,0,.18); }
+body.has-bulk #main { padding-bottom: 120px; }
+#bulk-top:empty { display: none; }
+#bulk-top + [data-act="tick-all"] { margin-left: 8px; }
