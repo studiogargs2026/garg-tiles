@@ -210,3 +210,4 @@ label input, label select, label textarea { margin-top: 4px; }
 .card .appr-banner { margin: 10px 16px; }
 .appr-banner span { font-size: .85rem; }
 .tab-n { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 9px; background: #e8590c; color: #fff; font-size: .75rem; text-align: center; }
+.sib { margin: 10px 16px; padding: 10px 14px; background: #eef4ff; border-radius: 8px; font-size: .9rem; line-height: 1.6; }

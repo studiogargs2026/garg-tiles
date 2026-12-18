@@ -343,6 +343,8 @@ function renderClients() {
 
 const STOCK_NOTE = 'Stock order';
 function isStockOrder(o) { return !!o && !o.selection_id && (o.note || '').startsWith(STOCK_NOTE); }
+// all orders of the same client (same name and showroom), this one included
+function sameClient(c) { const n = c.name.trim().toLowerCase(); return clients().filter((x) => x.room === c.room && x.name.trim().toLowerCase() === n && !isStockOrder(x.order)); }
 function findClient(key) { return clients().find((c) => c.key === key) || null; }
 
 function renderClient(key) {
@@ -358,6 +360,7 @@ function renderClient(key) {
         <div class="grow"><div class="eyebrow">Client</div><h1>${esc(c.name)}</h1></div>
         <div class="btn-row">
           <button class="btn brand" type="button" data-act="status-doc">&#8681; Status for client</button>
+          ${isStockOrder(o) ? '' : '<button class="btn" type="button" data-act="another-order">+ Another order</button>'}
           ${o ? `<button class="btn" type="button" data-act="close-client">${o.status === 'done' ? 'Open again' : 'Mark client done'}</button>` : ''}
         </div></div>
       <div class="facts">
@@ -369,6 +372,7 @@ function renderClient(key) {
         <div><small>Weight</small><b>${kg ? weightText(kg) : '–'}</b></div>
         <div><small>In hand</small><b>${c.done} of ${all}</b></div>
       </div>
+      ${(() => { const sib = sameClient(c).filter((x) => x.key !== c.key); return sib.length ? `<div class="sib">This client has ${sib.length + 1} orders: ${[c, ...sib].sort((a, b) => (a.order?.approved_at || '').localeCompare(b.order?.approved_at || '')).map((x, k) => x.key === c.key ? `<b>Order ${k + 1} (this one)</b>` : `<a href="#/client/${x.key}">Order ${k + 1}${x.order?.quote_no ? ` · ${esc(x.order.quote_no)}` : ''} · ${day(x.order?.approved_at || x.updated)} · ${x.items.length} tile${x.items.length === 1 ? '' : 's'}</a>`).join(' · ')}</div>` : ''; })()}
       ${(() => { const w = pending.filter((i) => clientKey(i) === c.key); return w.length ? `<a class="appr-banner" href="#/approve"><b>${w.length} more tile${w.length > 1 ? 's' : ''} waiting for admin approval</b><span>${esc(w.map((i) => i.name).join(', '))}</span></a>` : ''; })()}
       <div class="path">${STAGES.map((s, k) => `<div class="${counts[k] ? (k >= 4 ? 'done' : 'has') : ''}"><b>${counts[k]}</b>${esc(s.label)}</div>`).join('')}</div>
     </div>
@@ -722,11 +726,14 @@ document.addEventListener('click', async (e) => {
     if (error) return toast('Could not save. Check your internet.');
     await load(true); toast('Rejected'); route(); return;
   }
-  if (act === 'new-order') {
-    const room = roomShown === 'all' ? myRoom : roomShown;
-    openSheet(`<h2>New order</h2><p class="muted">For a stock order, an extra order, or a client whose quotation was not made in SalesDesk. Next you add the tiles.</p>
+  if (act === 'new-order' || act === 'another-order') {
+    const c0 = act === 'another-order' ? findClient($('v-client').dataset.key) : null;
+    const room = c0 ? c0.room : roomShown === 'all' ? myRoom : roomShown;
+    const names = [...new Set(clients().filter((x) => !isStockOrder(x.order)).map((x) => x.name.trim()))].sort();
+    openSheet(`<h2>${c0 ? `Another order for ${esc(c0.name)}` : 'New order'}</h2><p class="muted">${c0 ? 'A new order for the same client. It stays separate, and each order page links to the others.' : 'For a stock order, an extra order, or a client whose quotation was not made in SalesDesk. Pick an existing client name to link it to their other orders.'} Next you add the tiles.</p>
       <label>What is it?<select id="o-kind"><option value="client">Order for a client</option><option value="stock">Stock order (for our godown)</option></select></label>
-      <div id="o-cl"><div class="two"><label>Client name<input id="o-client" autocomplete="off"></label><label>Phone (optional)<input id="o-phone" type="tel" inputmode="tel" autocomplete="off"></label></div></div>
+      <div id="o-cl"><div class="two"><label>Client name<input id="o-client" list="o-names" autocomplete="off" value="${esc(c0?.name || '')}" placeholder="type or pick an existing client"></label><label>Phone (optional)<input id="o-phone" type="tel" inputmode="tel" autocomplete="off" value="${esc(c0?.order?.phone || '')}"></label></div>
+        <datalist id="o-names">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></div>
       <div class="two"><label>Showroom<select id="o-room">${Object.entries(ROOMS).map(([k, r]) => `<option value="${k}"${k === room ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
         <label>Bill / ref no. (optional)<input id="o-ref" autocomplete="off"></label></div>
       <label>Note (optional)<input id="o-note" autocomplete="off"></label>
