@@ -46,6 +46,7 @@ let myRoom = null;            // the showroom picked on this phone
 let roomShown = 'all';        // an admin can look at all showrooms or one
 let orders = [];
 let items = [];
+let pending = [];              // tiles waiting for an admin's approval (not in any other list)
 let trucks = [];
 let loadedAt = 0;
 let checked = new Set();
@@ -177,15 +178,19 @@ async function load(force) {
   ]);
   $('loading').hidden = true;
   if (o.error || i.error) { toast('Could not load. Check your internet.'); return false; }
-  orders = o.data || []; items = i.data || []; trucks = t.data || [];
-  sameBrands(items);
+  orders = o.data || []; trucks = t.data || [];
+  const all = i.data || [];
+  sameBrands(all);
+  pending = all.filter((x) => x.approved === false);
+  items = all.filter((x) => x.approved !== false);
+  const n = $('appr-n'); if (n) { n.textContent = pending.length || ''; n.hidden = !pending.length; }
   loadedAt = Date.now();
   return true;
 }
 
 // ---------- screens ----------
 
-const VIEWS = ['v-login', 'v-room', 'v-dashboard', 'v-clients', 'v-client', 'v-orders', 'v-items', 'v-ready', 'v-trucks'];
+const VIEWS = ['v-login', 'v-room', 'v-dashboard', 'v-clients', 'v-client', 'v-orders', 'v-items', 'v-ready', 'v-trucks', 'v-approve'];
 function showView(id) {
   VIEWS.forEach((v) => ($(v).hidden = v !== id));
   const inside = id !== 'v-login' && id !== 'v-room';
@@ -215,6 +220,7 @@ async function route() {
   if (page === 'client') { showView('v-client'); await load(); return renderClient(decodeURIComponent(arg || '')); }
   if (page === 'clients') { showView('v-clients'); if (arg) clientFilter = arg; await load(); return renderClients(); }
   if (page === 'ready') { showView('v-ready'); await load(); return renderReady(); }
+  if (page === 'approve') { showView('v-approve'); await load(); return renderApprovals(); }
   if (page === 'trucks') { showView('v-trucks'); await load(); return renderTrucks(); }
   if (page === 'items') { showView('v-items'); await load(); return renderItems(); }
   if (page === 'orders') { showView('v-orders'); if (arg) orderMode = arg; await load(); return renderOrders(); }
@@ -245,7 +251,8 @@ function renderDashboard() {
   $('v-dashboard').innerHTML = `
     <div class="card"><div class="page-h"><div class="icon-sq" style="background:#0176d3">&#9638;</div>
       <div class="grow"><div class="eyebrow">Dashboard</div><h1>${esc(title)}</h1></div>
-      <div class="btn-row"><button class="btn small" type="button" data-act="paste">&#10227; Update from WhatsApp</button><button class="btn small" type="button" data-act="refresh">&#8635; Refresh</button></div></div></div>
+      <div class="btn-row"><button class="btn small brand" type="button" data-act="new-order">+ New order</button><button class="btn small" type="button" data-act="paste">&#10227; Update from WhatsApp</button><button class="btn small" type="button" data-act="refresh">&#8635; Refresh</button></div></div></div>
+    ${pending.filter((i) => roomShown === 'all' || i.showroom === roomShown).length ? `<a class="appr-banner" href="#/approve"><b>${pending.filter((i) => roomShown === 'all' || i.showroom === roomShown).length} tile${pending.length > 1 ? 's' : ''} waiting for admin approval</b><span>${isAdmin ? 'Tap to approve' : 'They join DispatchDesk once an admin approves them'}</span></a>` : ''}
     <div class="kpis">
       <a class="kpi" href="#/items" style="--c:#181818"><small>All items</small><b>${list.filter((i) => i.status !== 'delivered').length}</b><span>${esc(totals(list.filter((i) => i.status !== 'delivered')).text)} · see the full list</span></a>
       <a class="kpi" href="#/clients/open" style="--c:#032d60"><small>Open clients</small><b>${open.length}</b><span>${cl.filter((c) => c.closed).length} done</span></a>
@@ -323,7 +330,8 @@ function renderClients() {
   }).sort((a, b) => (a.updated < b.updated ? 1 : -1));
   $('v-clients').innerHTML = `
     <div class="card"><div class="page-h"><div class="icon-sq" style="background:#5a1ba9">&#9783;</div>
-      <div class="grow"><div class="eyebrow">Clients · ${esc(roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name)}</div><h1>${esc(f[1])} <span class="muted" style="font-weight:500">(${list.length})</span></h1></div></div>
+      <div class="grow"><div class="eyebrow">Clients · ${esc(roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name)}</div><h1>${esc(f[1])} <span class="muted" style="font-weight:500">(${list.length})</span></h1></div>
+      <div class="btn-row"><button class="btn brand" type="button" data-act="new-order">+ New order</button></div></div>
       <div class="toolbar"><input id="c-q" type="search" placeholder="Search client, quote no., phone or tile" value="${esc(clientQuery)}" autocomplete="off">
         <div class="seg">${CLIENT_FILTERS.map(([k, l]) => `<button type="button" data-cf="${k}" class="${k === f[0] ? 'on' : ''}">${esc(l)}</button>`).join('')}</div></div>
       ${list.length ? clientTable(list) : '<p class="empty">No clients here.</p>'}</div>`;
@@ -333,6 +341,8 @@ function renderClients() {
 
 // ---------- one client ----------
 
+const STOCK_NOTE = 'Stock order';
+function isStockOrder(o) { return !!o && !o.selection_id && (o.note || '').startsWith(STOCK_NOTE); }
 function findClient(key) { return clients().find((c) => c.key === key) || null; }
 
 function renderClient(key) {
@@ -352,13 +362,14 @@ function renderClient(key) {
         </div></div>
       <div class="facts">
         <div><small>Showroom</small>${roomBadge(c.room)}</div>
-        ${o?.quote_no ? `<div><small>Quote no.</small><b>${esc(o.quote_no)}</b></div>` : ''}
+        ${o?.quote_no ? `<div><small>${o.selection_id ? 'Quote no.' : 'Ref no.'}</small><b>${esc(o.quote_no)}</b></div>` : ''}
         ${o?.phone ? `<div><small>Phone</small><b><a href="tel:${esc(o.phone)}">${esc(o.phone)}</a></b></div>` : ''}
-        ${o ? `<div><small>Approved</small><b>${day(o.approved_at)}</b></div>` : '<div><small>Source</small><b>Loading list</b></div>'}
+        ${o ? `<div><small>${o.selection_id ? 'Approved' : isStockOrder(o) ? 'Stock order made' : 'Order made'}</small><b>${day(o.approved_at)}</b></div>` : '<div><small>Source</small><b>Loading list</b></div>'}
         <div><small>Tiles</small><b>${all}</b></div>
         <div><small>Weight</small><b>${kg ? weightText(kg) : '–'}</b></div>
         <div><small>In hand</small><b>${c.done} of ${all}</b></div>
       </div>
+      ${(() => { const w = pending.filter((i) => clientKey(i) === c.key); return w.length ? `<a class="appr-banner" href="#/approve"><b>${w.length} more tile${w.length > 1 ? 's' : ''} waiting for admin approval</b><span>${esc(w.map((i) => i.name).join(', '))}</span></a>` : ''; })()}
       <div class="path">${STAGES.map((s, k) => `<div class="${counts[k] ? (k >= 4 ? 'done' : 'has') : ''}"><b>${counts[k]}</b>${esc(s.label)}</div>`).join('')}</div>
     </div>
     <div class="card">
@@ -519,16 +530,33 @@ $('sheet').addEventListener('click', async (e) => {
   if (act === 'save-new') {
     const c = findClient($('v-client').dataset.key);
     const v = (id) => $(id).value.trim();
+    const stock = isStockOrder(c.order);
     const cq = Number(v('n-cq')), q = Number(v('n-qty')) || cq;
-    if (!v('n-name') || !v('n-brand') || !(cq > 0) || !(Number(v('n-kg')) > 0)) return toast('Fill the name, brand, boxes and weight of 1 box');
+    if (!v('n-name') || !v('n-brand') || !((stock ? q : cq) > 0) || !(Number(v('n-kg')) > 0)) return toast('Fill the name, brand, boxes and weight of 1 box');
     if (q < cq) return toast('The factory order cannot be less than what the client needs');
     e.target.disabled = true;
-    const { error } = await db.from('loading_items').insert({ showroom: c.room, client: c.name, dispatch_id: c.order?.id || null, brand: v('n-brand'), name: v('n-name'),
-      size: v('n-size') || null, finish: v('n-fin') || null, qty: q, client_qty: cq, unit: 'box', kg_per_box: Number(v('n-kg')), status: 'to_order',
-      bill_to: $('n-bill').value === firmOf(c.room) ? null : $('n-bill').value, note: 'Added after the quotation' });
+    const { error } = await db.from('loading_items').insert({ showroom: c.room, client: stock ? null : c.name, dispatch_id: c.order?.id || null, brand: v('n-brand'), name: v('n-name'),
+      size: v('n-size') || null, finish: v('n-fin') || null, qty: q, client_qty: stock ? 0 : cq, unit: 'box', kg_per_box: Number(v('n-kg')), status: $('n-st').value,
+      bill_to: $('n-bill').value === firmOf(c.room) ? null : $('n-bill').value, note: c.order && !c.order.selection_id ? null : 'Added after the quotation', approved: isAdmin });
     e.target.disabled = false;
     if (error) return toast('Could not save. Check your internet.');
-    closeSheet(); await load(true); toast('Tile added'); route();
+    await load(true); toast(isAdmin ? `${v('n-name')} added` : `${v('n-name')} added, waiting for admin approval`);
+    if (e.target.dataset.more) { ['n-name', 'n-size', 'n-fin', 'n-kg', 'n-cq', 'n-qty'].forEach((id) => { if ($(id).type !== 'hidden') $(id).value = ''; }); $('n-name').focus(); renderClient(c.key); return; }
+    closeSheet(); route();
+    return;
+  }
+  if (act === 'save-order') {
+    const v = (id) => $(id).value.trim();
+    const stock = $('o-kind').value === 'stock';
+    if (!stock && !v('o-client')) return toast("Type the client's name");
+    e.target.disabled = true;
+    const { data, error } = await db.from('dispatch_orders').insert({ showroom: $('o-room').value, client: stock ? `Stock order ${day(new Date().toISOString())}` : v('o-client'),
+      phone: v('o-phone') || null, quote_no: v('o-ref') || null, note: [stock ? STOCK_NOTE : '', v('o-note')].filter(Boolean).join(' · ') || null }).select('id').single();
+    e.target.disabled = false;
+    if (error) return toast('Could not save. Check your internet.');
+    closeSheet(); await load(true);
+    location.hash = `#/client/d${data.id}`;
+    setTimeout(() => document.querySelector('[data-act="add-tile"]')?.click(), 300);
     return;
   }
   if (act === 'items-delete-go') {
@@ -669,15 +697,40 @@ document.addEventListener('click', async (e) => {
     await load(true); renderClient(c.key); toast(c.order.status === 'done' ? 'Opened again' : 'Client marked done');
   }
   if (act === 'status-doc') openStatusDoc();
+  if (act === 'appr-all') return approve(pending.filter((i) => roomShown === 'all' || i.showroom === roomShown).map((i) => i.id));
+  if (act === 'appr-group') { const g = e.target.closest('[data-g]').dataset.g; return approve(pending.filter((i) => (clientKey(i) || `x${i.id}`) === g).map((i) => i.id)); }
+  if (act === 'appr-one') return approve([Number(e.target.closest('[data-i]').dataset.i)]);
+  if (act === 'appr-no') {
+    const it = pending.find((i) => i.id === Number(e.target.closest('[data-i]').dataset.i));
+    if (!it || !confirm(`Reject ${it.name} (${qtyText(it.qty, it.unit)})? It will be removed from DispatchDesk.`)) return;
+    const { error } = await db.from('loading_items').delete().eq('id', it.id);
+    if (error) return toast('Could not save. Check your internet.');
+    await load(true); toast('Rejected'); route(); return;
+  }
+  if (act === 'new-order') {
+    const room = roomShown === 'all' ? myRoom : roomShown;
+    openSheet(`<h2>New order</h2><p class="muted">For a stock order, an extra order, or a client whose quotation was not made in SalesDesk. Next you add the tiles.</p>
+      <label>What is it?<select id="o-kind"><option value="client">Order for a client</option><option value="stock">Stock order (for our godown)</option></select></label>
+      <div id="o-cl"><div class="two"><label>Client name<input id="o-client" autocomplete="off"></label><label>Phone (optional)<input id="o-phone" type="tel" inputmode="tel" autocomplete="off"></label></div></div>
+      <div class="two"><label>Showroom<select id="o-room">${Object.entries(ROOMS).map(([k, r]) => `<option value="${k}"${k === room ? ' selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
+        <label>Bill / ref no. (optional)<input id="o-ref" autocomplete="off"></label></div>
+      <label>Note (optional)<input id="o-note" autocomplete="off"></label>
+      <div class="btn-row"><button class="btn brand" type="button" data-act="save-order" style="flex:1">Next: add tiles</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+    $('o-kind').addEventListener('change', (ev) => { $('o-cl').hidden = ev.target.value === 'stock'; });
+  }
   if (act === 'add-tile') {
     const c = findClient($('v-client').dataset.key);
-    openSheet(`<h2>Add a tile for ${esc(c.name)}</h2><p class="muted">For a tile the client added after the quotation. You can also change the quotation in SalesDesk and tap "Send changes to DispatchDesk".</p>
+    const stock = isStockOrder(c.order);
+    openSheet(`<h2>Add a tile for ${esc(c.name)}</h2><p class="muted">${c.order && !c.order.selection_id ? 'Add each tile of this order. Tap "Add and next" to keep adding.'
+      : 'For a tile the client added after the quotation. You can also change the quotation in SalesDesk and tap "Send changes to DispatchDesk".'}</p>
       <label>Tile name<input id="n-name" autocomplete="off"></label>
       <div class="two"><label>Brand<input id="n-brand" autocomplete="off"></label><label>Size<input id="n-size" placeholder="e.g. 600x1200 mm" autocomplete="off"></label></div>
       <div class="two"><label>Finish<input id="n-fin" placeholder="e.g. Glossy" autocomplete="off"></label><label>Weight of 1 box, kg<input id="n-kg" type="number" inputmode="decimal"></label></div>
-      <div class="two"><label>Client needs (box)<input id="n-cq" type="number" inputmode="decimal"></label><label>Factory order (box)<input id="n-qty" type="number" inputmode="decimal" placeholder="same"></label></div>
-      <label>Order under<select id="n-bill">${Object.entries(FIRMS).map(([k, n]) => `<option value="${k}"${k === firmOf(c.room) ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
-      <div class="btn-row"><button class="btn brand" type="button" data-act="save-new" style="flex:1">Add</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+      ${stock ? '<label>Boxes to order<input id="n-qty" type="number" inputmode="decimal"></label><input id="n-cq" type="hidden" value="0">'
+        : '<div class="two"><label>Client needs (box)<input id="n-cq" type="number" inputmode="decimal"></label><label>Factory order (box)<input id="n-qty" type="number" inputmode="decimal" placeholder="same"></label></div>'}
+      <div class="two"><label>Order under<select id="n-bill">${Object.entries(FIRMS).map(([k, n]) => `<option value="${k}"${k === firmOf(c.room) ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
+        <label>Status<select id="n-st"><option value="to_order">To order</option><option value="ordered">Order placed</option><option value="ready">Ready at factory</option>${stock ? '' : '<option value="in_stock">In our stock</option>'}</select></label></div>
+      <div class="btn-row"><button class="btn brand" type="button" data-act="save-new" style="flex:1">Add</button>${c.order && !c.order.selection_id ? '<button class="btn" type="button" data-act="save-new" data-more="1" style="flex:1">Add and next</button>' : ''}<button class="btn" type="button" data-act="close">Cancel</button></div>`);
   }
   if (act === 'paste') openPaste();
   if (act === 'doc-read') openDocRead();
@@ -711,6 +764,38 @@ function openDelete(ids, which) {
     <p class="note-box">This removes the ${n} item${s} ${which}, for good. Clients left with no tiles and trucks left empty are removed too. Quotations in SalesDesk are not touched.</p>
     <label>Type DELETE to confirm<input id="del-word" autocomplete="off" autocapitalize="characters"></label>
     <div class="btn-row"><button class="btn danger" type="button" data-act="items-delete-go" style="flex:1">Delete</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+}
+
+// ---------- admin approval (Kirti 2026-12-18): new tiles wait here until an admin approves them ----------
+function renderApprovals() {
+  const list = pending.filter((i) => roomShown === 'all' || i.showroom === roomShown);
+  const groups = new Map();
+  for (const it of list) {
+    const k = clientKey(it) || `x${it.id}`;
+    const o = orders.find((x) => `d${x.id}` === k);
+    if (!groups.has(k)) groups.set(k, { key: k, name: o?.client || it.client || 'Our stock', o, items: [] });
+    groups.get(k).items.push(it);
+  }
+  $('v-approve').innerHTML = `
+    <div class="card"><div class="page-h"><div class="icon-sq" style="background:#b54708">&#10003;</div>
+      <div class="grow"><div class="eyebrow">Approvals · ${esc(roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name)}</div><h1>Waiting for admin approval</h1></div>
+      ${isAdmin && list.length ? `<div class="btn-row"><button class="btn brand" type="button" data-act="appr-all">&#10003; Approve all ${list.length}</button></div>` : ''}</div>
+      <p class="muted" style="margin:10px 16px">Tiles sent from SalesDesk or added here come to this page first. They join the dispatch lists only after an admin approves them.${isAdmin ? '' : ' Only an admin can approve.'}</p></div>
+    ${groups.size ? [...groups.values()].map((g) => `<div class="card">
+      <div class="card-h"><div class="grow"><b>${esc(g.name)}</b> ${roomBadge(g.items[0].showroom)}<span class="sub">${[g.o?.quote_no && `${g.o.selection_id ? 'Quote' : 'Ref'} ${esc(g.o.quote_no)}`, g.o && (g.o.selection_id ? 'from SalesDesk' : 'made in DispatchDesk'), `${g.items.length} tile${g.items.length > 1 ? 's' : ''}`, esc(totals(g.items).text)].filter(Boolean).join(' · ')}</span></div>
+        ${isAdmin ? `<button class="btn small brand" type="button" data-act="appr-group" data-g="${esc(g.key)}">&#10003; Approve all</button>` : ''}</div>
+      <table class="tbl stack nochk"><thead><tr><th>Tile</th><th>Firm</th><th class="r">Qty</th><th>Will be</th>${isAdmin ? '<th></th>' : ''}</tr></thead><tbody>
+      ${g.items.map((it) => `<tr><td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
+        <td data-l="Firm">${esc(FIRMS[billTo(it)])}</td><td class="r" data-l="Qty">${qtyText(it.qty, it.unit)}${it.client && Number(it.qty) > clientQty(it) ? `<span class="sub">client ${num(clientQty(it))}</span>` : ''}</td>
+        <td>${pill(it.status)}${it.note ? `<span class="sub">${esc(it.note)}</span>` : ''}</td>
+        ${isAdmin ? `<td class="r"><button class="btn small brand" type="button" data-act="appr-one" data-i="${it.id}">Approve</button> <button class="btn small danger" type="button" data-act="appr-no" data-i="${it.id}">Reject</button></td>` : ''}</tr>`).join('')}
+      </tbody></table></div>`).join('') : '<div class="card"><p class="empty">Nothing is waiting for approval.</p></div>'}`;
+}
+async function approve(ids) {
+  if (!ids.length) return;
+  const { error } = await db.from('loading_items').update({ approved: true }).in('id', ids);
+  if (error) return toast('Could not save. Check your internet.');
+  await load(true); toast(`${ids.length} tile${ids.length > 1 ? 's' : ''} approved`); route();
 }
 
 // ---------- orders: brand-wise lists per billing firm, to order and to check ----------
