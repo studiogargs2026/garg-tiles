@@ -628,6 +628,12 @@ $('sheet').addEventListener('click', async (e) => {
 
 document.addEventListener('click', async (e) => {
   if (e.target.closest('#sheet')) return;
+  const achk = e.target.closest('[data-achk], [data-agchk]');
+  if (achk) {
+    const ids = achk.dataset.achk ? [Number(achk.dataset.achk)] : pending.filter((i) => (clientKey(i) || `x${i.id}`) === achk.dataset.agchk).map((i) => i.id);
+    ids.forEach((id) => (achk.checked ? apprChecked.add(id) : apprChecked.delete(id)));
+    return renderApprovals();
+  }
   const lchk = e.target.closest('[data-lchk]');
   if (lchk) { lchk.dataset.lchk.split(',').map(Number).forEach((id) => (lchk.checked ? checked.add(id) : checked.delete(id))); return renderOrders(); }
   const bchk = e.target.closest('[data-bchk], [data-btick]');
@@ -697,6 +703,15 @@ document.addEventListener('click', async (e) => {
     await load(true); renderClient(c.key); toast(c.order.status === 'done' ? 'Opened again' : 'Client marked done');
   }
   if (act === 'status-doc') openStatusDoc();
+  if (act === 'appr-ticked') return approve([...apprChecked]);
+  if (act === 'appr-clear') { apprChecked.clear(); return renderApprovals(); }
+  if (act === 'rej-ticked') {
+    const ids = [...apprChecked];
+    if (!ids.length || !confirm(`Reject ${ids.length} tile${ids.length > 1 ? 's' : ''}? They will be removed from DispatchDesk.`)) return;
+    const { error } = await db.from('loading_items').delete().in('id', ids);
+    if (error) return toast('Could not save. Check your internet.');
+    apprChecked.clear(); await load(true); toast(`${ids.length} rejected`); route(); return;
+  }
   if (act === 'appr-all') return approve(pending.filter((i) => roomShown === 'all' || i.showroom === roomShown).map((i) => i.id));
   if (act === 'appr-group') { const g = e.target.closest('[data-g]').dataset.g; return approve(pending.filter((i) => (clientKey(i) || `x${i.id}`) === g).map((i) => i.id)); }
   if (act === 'appr-one') return approve([Number(e.target.closest('[data-i]').dataset.i)]);
@@ -767,7 +782,9 @@ function openDelete(ids, which) {
 }
 
 // ---------- admin approval (Kirti 2026-12-18): new tiles wait here until an admin approves them ----------
+const apprChecked = new Set();
 function renderApprovals() {
+  for (const id of [...apprChecked]) if (!pending.some((i) => i.id === id)) apprChecked.delete(id);
   const list = pending.filter((i) => roomShown === 'all' || i.showroom === roomShown);
   const groups = new Map();
   for (const it of list) {
@@ -784,17 +801,22 @@ function renderApprovals() {
     ${groups.size ? [...groups.values()].map((g) => `<div class="card">
       <div class="card-h"><div class="grow"><b>${esc(g.name)}</b> ${roomBadge(g.items[0].showroom)}<span class="sub">${[g.o?.quote_no && `${g.o.selection_id ? 'Quote' : 'Ref'} ${esc(g.o.quote_no)}`, g.o && (g.o.selection_id ? 'from SalesDesk' : 'made in DispatchDesk'), `${g.items.length} tile${g.items.length > 1 ? 's' : ''}`, esc(totals(g.items).text)].filter(Boolean).join(' · ')}</span></div>
         ${isAdmin ? `<button class="btn small brand" type="button" data-act="appr-group" data-g="${esc(g.key)}">&#10003; Approve all</button>` : ''}</div>
-      <table class="tbl stack nochk"><thead><tr><th>Tile</th><th>Firm</th><th class="r">Qty</th><th>Will be</th>${isAdmin ? '<th></th>' : ''}</tr></thead><tbody>
-      ${g.items.map((it) => `<tr><td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
+      <table class="tbl stack${isAdmin ? '' : ' nochk'}"><thead><tr>${isAdmin ? `<th class="chk"><input type="checkbox" data-agchk="${esc(g.key)}"${g.items.every((i) => apprChecked.has(i.id)) ? ' checked' : ''} aria-label="Tick all"></th>` : ''}<th>Tile</th><th>Firm</th><th class="r">Qty</th><th>Will be</th>${isAdmin ? '<th></th>' : ''}</tr></thead><tbody>
+      ${g.items.map((it) => `<tr class="${apprChecked.has(it.id) ? 'on' : ''}">${isAdmin ? `<td class="chk"><input type="checkbox" data-achk="${it.id}"${apprChecked.has(it.id) ? ' checked' : ''} aria-label="Select"></td>` : ''}<td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
         <td data-l="Firm">${esc(FIRMS[billTo(it)])}</td><td class="r" data-l="Qty">${qtyText(it.qty, it.unit)}${it.client && Number(it.qty) > clientQty(it) ? `<span class="sub">client ${num(clientQty(it))}</span>` : ''}</td>
         <td>${pill(it.status)}${it.note ? `<span class="sub">${esc(it.note)}</span>` : ''}</td>
         ${isAdmin ? `<td class="r"><button class="btn small brand" type="button" data-act="appr-one" data-i="${it.id}">Approve</button> <button class="btn small danger" type="button" data-act="appr-no" data-i="${it.id}">Reject</button></td>` : ''}</tr>`).join('')}
-      </tbody></table></div>`).join('') : '<div class="card"><p class="empty">Nothing is waiting for approval.</p></div>'}`;
+      </tbody></table></div>`).join('') : '<div class="card"><p class="empty">Nothing is waiting for approval.</p></div>'}
+    ${isAdmin && apprChecked.size ? `<div class="bulk"><b>${apprChecked.size} selected</b>
+      <button class="btn small brand" type="button" data-act="appr-ticked">&#10003; Approve</button>
+      <button class="btn small danger" type="button" data-act="rej-ticked">Reject</button>
+      <button class="btn small" type="button" data-act="appr-clear">Clear</button></div>` : ''}`;
 }
 async function approve(ids) {
   if (!ids.length) return;
   const { error } = await db.from('loading_items').update({ approved: true }).in('id', ids);
   if (error) return toast('Could not save. Check your internet.');
+  ids.forEach((id) => apprChecked.delete(id));
   await load(true); toast(`${ids.length} tile${ids.length > 1 ? 's' : ''} approved`); route();
 }
 
