@@ -41,6 +41,7 @@ const IN_HAND = new Set(['received', 'in_stock', 'delivered']);   // nothing lef
 const UNIT = { box: 'box', pcs: 'pcs', sqft: 'sq ft' };
 
 let isAdmin = false;
+let viewOnly = false;        // Sales Executive: own showroom, can look but not change (Kirti 2026-12-18)
 let isCoord = false;          // dispatch coordinator: all showrooms, not an admin (Kirti 2026-12-18)
 let myRoom = null;            // the showroom picked on this phone
 let roomShown = 'all';        // an admin can look at all showrooms or one
@@ -201,6 +202,7 @@ function showView(id) {
 }
 
 function renderRooms() {
+  if (viewOnly) { $('rooms').hidden = true; return; }
   const opts = [['all', 'All showrooms', '#032d60'], ...Object.entries(ROOMS).map(([k, r]) => [k, r.name, r.color])];
   $('rooms').innerHTML = opts.map(([k, n, c]) => `<button type="button" data-room="${k}" class="${roomShown === k ? 'on' : ''}"><span class="dot" style="background:${c}"></span>${esc(n)}</button>`).join('');
 }
@@ -377,7 +379,7 @@ function renderClient(key) {
       <div class="path">${STAGES.map((s, k) => `<div class="${counts[k] ? (k >= 4 ? 'done' : 'has') : ''}"><b>${counts[k]}</b>${esc(s.label)}</div>`).join('')}</div>
     </div>
     <div class="card">
-      <div class="card-h"><div class="grow"><h2>Tiles</h2><span class="sub">Tick tiles to change many at once. Tap a tile to change its status or factory order.</span></div>
+      <div class="card-h"><div class="grow"><h2>Tiles</h2><span class="sub">${viewOnly ? "Where each tile is now. View only." : "Tick tiles to change many at once. Tap a tile to change its status or factory order."}</span></div>
         <button class="btn small" type="button" data-act="add-tile">+ Add tile</button></div>
       ${all ? `<table class="tbl stack"><thead><tr><th class="chk"><input type="checkbox" data-act="check-all" aria-label="Select all"></th><th>Tile</th><th class="r">Client needs</th><th class="r">Factory order</th><th>Status</th><th class="r">Weight</th></tr></thead><tbody>
         ${c.items.map((it) => {
@@ -1734,6 +1736,20 @@ $('room-pick').addEventListener('click', (e) => {
   start();
 });
 
+// view only: these buttons only show or share, everything else changes something
+const VIEW_ACTS = new Set(['status-doc', 'ready-doc', 'items-doc', 'refresh', 'close', 'truck-share', 'truck-pic']);
+function blockedForViewer(e) {
+  if (!viewOnly || e.target.closest('#sheet')) return false;
+  const b = e.target.closest('[data-act]');
+  if (b) return !VIEW_ACTS.has(b.dataset.act);
+  return !!e.target.closest('tr[data-item], input[type="checkbox"], [data-achk], [data-agchk], [data-gmsg]');
+}
+['click', 'change'].forEach((t) => document.addEventListener(t, (e) => {
+  if (!blockedForViewer(e)) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (t === 'click') toast('View only. The dispatch coordinator or an admin can make changes.');
+}, true));
+
 async function start() {
   const { data: { session } } = await db.auth.getSession();
   if (!session) return showLogin();
@@ -1745,16 +1761,12 @@ async function start() {
   if (!ROOMS[myRoom]) { if (!isCoord) return pickRoom(); myRoom = 'gsn'; }
   const [{ data: admin }] = await Promise.all([db.rpc('is_admin'), db.rpc('set_my_showroom', { p_showroom: myRoom })]);
   isAdmin = admin === true;
-  // DispatchDesk is for the dispatch team only (Kirti 2026-12-16): admins and the dispatch coordinator
-  if (!isAdmin && !isCoord) {
-    showView('v-room');
-    $('v-room').querySelector('h1').textContent = 'DispatchDesk is for the dispatch team';
-    $('room-pick').innerHTML = '<p class="muted">Your login is a Sales Executive login. Ask an admin if you need to use DispatchDesk.</p><p><a class="btn" href="../">Back to SalesDesk</a></p>';
-    return;
-  }
+  // Only admins and the dispatch coordinator make changes. Sales Executives see their own showroom's orders, view only (Kirti 2026-12-18)
+  viewOnly = !isAdmin && !isCoord;
+  document.body.classList.toggle('view-only', viewOnly);
   roomShown = isAdmin || isCoord ? 'all' : myRoom;
   if (isCoord && !isAdmin) $('who').textContent = `Dispatch coordinator · ${session.user.email}`;
-  else if (!isAdmin) $('who').textContent = `${ROOMS[myRoom].name} · ${session.user.email}`;
+  else if (!isAdmin) $('who').textContent = `${ROOMS[myRoom].name} · view only · ${session.user.email}`;
   renderRooms();
   // SalesDesk opens dispatch/?client=12 after sending a quotation
   const sent = new URLSearchParams(location.search).get('client');
