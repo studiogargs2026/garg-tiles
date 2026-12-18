@@ -402,6 +402,9 @@ function renderBulk() {
   const b = $('bulk');
   if (!b) return;
   b.hidden = !checked.size;
+  document.body.classList.toggle('has-bulk', checked.size > 0);
+  const top = $('bulk-top');
+  if (top) top.innerHTML = checked.size ? `<button class="btn small brand" type="button" data-act="bulk-more">Change status of ${checked.size} ticked</button>` : '';
   b.innerHTML = `<b>${checked.size} selected</b>
     ${['in_stock', 'to_order', 'ordered', 'ready', 'delivered'].map((s) => `<button class="btn small" type="button" data-bulk="${s}">${esc(ST[s].label)}</button>`).join('')}
     <button class="btn small" type="button" data-act="bulk-load">On a truck…</button>
@@ -1212,7 +1215,7 @@ function renderItems(keepFocus) {
       <div class="toolbar chips">${[['open', 'All not delivered', '#032d60'], ...STATUS.map((s) => [s.id, s.label, s.color]), ['all', 'Everything', '#444']].map(([id, l, c]) =>
         `<button type="button" class="chip${itemStatus === id ? ' on' : ''}" data-is="${id}" style="--c:${c}">${esc(l)} <b>${count(id)}</b></button>`).join('')}</div>
       <div class="total-bar" style="margin:0;border-radius:0"><span>Total</span><b>${esc(t.text)}</b><span class="weight">${t.kg ? `about ${weightText(t.kg)}` : ''}</span>
-        ${list.length ? `<button class="btn small" type="button" data-act="tick-all" style="margin-left:auto">${list.every((i) => checked.has(i.id)) ? 'Untick all' : `Tick all ${list.length}`}</button>` : ''}</div>
+        ${list.length ? `<span id="bulk-top" style="margin-left:auto"></span><button class="btn small" type="button" data-act="tick-all">${list.every((i) => checked.has(i.id)) ? 'Untick all' : `Tick all ${list.length}`}</button>` : ''}</div>
       ${list.length ? `<table class="tbl stack"><thead><tr><th class="chk"><input type="checkbox" data-act="check-all"${list.every((i) => checked.has(i.id)) ? ' checked' : ''} aria-label="Select all"></th><th>Tile</th><th>Client</th><th>Firm</th><th class="r">Qty</th><th>Status</th><th class="r">Weight</th><th class="r">Updated</th></tr></thead><tbody>
         ${list.map((it, k) => `${k === 0 || (list[k - 1].brand || 'No brand') !== (it.brand || 'No brand') ? brandRow(list, it.brand || 'No brand') : ''}<tr class="click${checked.has(it.id) ? ' on' : ''}" data-item="${it.id}"><td class="chk"><input type="checkbox" data-check="${it.id}"${checked.has(it.id) ? ' checked' : ''} aria-label="Select"></td><td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
           <td data-l="Client">${esc(it.client || 'Our stock')} ${roomShown === 'all' ? roomBadge(it.showroom) : ''}</td>
