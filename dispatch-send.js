@@ -159,7 +159,7 @@ async function dsApplyChanges(changed, room, client, dispatchId) {
       const r = l.prev[0];
       const { data: full } = await db.from('loading_items').select('*').eq('id', r.id).single();
       const { id, created_at, updated_at, updated_name, log, created_by, truck_id, order_no, ready_by, ...copy } = full;
-      const { error } = await db.from('loading_items').insert({ ...copy, qty: need, client_qty: need, status: 'to_order', note: 'Client added more after the order' });
+      const { error } = await db.from('loading_items').insert({ ...copy, qty: need, client_qty: need, status: 'to_order', note: 'Client added more after the order', approved: isAdmin });
       if (error) throw error;
     }
   }
@@ -221,7 +221,7 @@ async function dsSend() {
     }
     const row = (l, qty, status) => ({ showroom: room, client: head.client, brand: l.brand, tile_id: l.tile_id, offer_id: l.offer_id || null,
       name: l.name, size: l.size || null, finish: l.finish || null, qty, client_qty: qty, unit: l.unit,
-      box_sqft: l.box_sqft, pcs_per_box: l.pcs, kg_per_box: l.kg, kg_estimated: !!l.est, status, dispatch_id: id, quote_key: l.key });
+      box_sqft: l.box_sqft, pcs_per_box: l.pcs, kg_per_box: l.kg, kg_estimated: !!l.est, status, dispatch_id: id, quote_key: l.key, approved: isAdmin });
     // the stock check: only what must be ordered goes; the part in our stock stays in SalesDesk
     const rows = sendable.map((l) => row(l, l.stock === 'part' ? Math.round((l.qty - l.inStock) * 100) / 100 : l.qty, 'to_order'));
     const toOrder = sendable.length, inStock = todo.length - toOrder;
@@ -246,7 +246,7 @@ async function dsSend() {
     $('ds-done').hidden = false;
     $('ds-open').href = `dispatch/?client=${id}`;
     $('ds-open').hidden = !isDispatch;
-    $('ds-done-text').textContent = todo.length && !changed.length ? `${toOrder} product${toOrder > 1 ? 's' : ''} to order sent to DispatchDesk for ${head.client}. The dispatch team will order ${toOrder > 1 ? 'them' : 'it'} from the factory.${inStock ? ` ${inStock} in our stock ${inStock > 1 ? 'were' : 'was'} not sent.` : ''}`
+    $('ds-done-text').textContent = todo.length && !changed.length ? `${toOrder} product${toOrder > 1 ? 's' : ''} to order sent to DispatchDesk for ${head.client}. ${isAdmin ? `The dispatch team will order ${toOrder > 1 ? 'them' : 'it'} from the factory.` : 'An admin will approve, then the dispatch team orders from the factory.'}${inStock ? ` ${inStock} in our stock ${inStock > 1 ? 'were' : 'was'} not sent.` : ''}`
       : `DispatchDesk updated for ${head.client}: ${[rows.length && `${toOrder} new`, changed.length && `${changed.length} changed`, gone && `${gone} taken off`].filter(Boolean).join(', ')}.`;
   } catch (err) {
     $('ds-msg').textContent = /permission|policy|denied/i.test(err?.message || '') ? 'This quotation belongs to another showroom. Ask an admin to send it.'
