@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SalesDesk">
-  <link rel="stylesheet" href="style.css?v=67">
+  <link rel="stylesheet" href="style.css?v=68">
 </head>
 <body>
   <header class="bar">
@@ -218,7 +218,7 @@
       </div>
       <p id="sel-msg" class="muted"></p>
       <button id="sel-delete" type="button" class="ghost del-whole">Delete</button>
-      <p class="muted version">SalesDesk by Garg · App version 65</p>
+      <p class="muted version">SalesDesk by Garg · App version 66</p>
     </section>
 
     <section id="dsend-view" hidden>
@@ -243,7 +243,7 @@
       <input id="sent-search" type="search" placeholder="Search client or quote no." autocomplete="off">
       <p id="sent-total" class="sent-total"></p>
       <ul id="sent-list" class="plain sel-list"></ul>
-      <a id="sent-dd" class="ghost sent-dd" href="dispatch/" hidden>Open DispatchDesk (admins)</a>
+      <a id="sent-dd" class="ghost sent-dd" href="dispatch/" hidden>Open DispatchDesk</a>
     </section>
 
     <section id="photo-view" hidden>
@@ -511,7 +511,7 @@
         <label>Name <input id="staff-name" required></label>
         <label>Email <input id="staff-email" type="email" required></label>
         <label>Role
-          <select id="staff-role"><option value="sales">Sales Executive (no cost price)</option><option value="admin">Admin (sees cost price)</option></select>
+          <select id="staff-role"><option value="sales">Sales Executive (no cost price)</option><option value="dispatch">Dispatch coordinator (all 3 showrooms in DispatchDesk, no cost price)</option><option value="admin">Admin (sees cost price)</option></select>
         </label>
         <button type="submit" class="primary">Add</button>
       </form>
@@ -552,15 +552,15 @@
   </nav>
 
   <script src="vendor/supabase.js"></script>
-  <script src="config.js?v=67"></script>
-  <script src="app.js?v=67"></script>
-  <script src="search.js?v=67"></script>
+  <script src="config.js?v=68"></script>
+  <script src="app.js?v=68"></script>
+  <script src="search.js?v=68"></script>
   <script src="vendor/jspdf.umd.min.js" defer></script>
-  <script src="selection.js?v=67"></script>
-  <script src="photo.js?v=67"></script>
-  <script src="stock.js?v=67"></script>
-  <script src="scan.js?v=67"></script>
-  <script src="loading.js?v=67"></script>
-  <script src="dispatch-send.js?v=67"></script>
+  <script src="selection.js?v=68"></script>
+  <script src="photo.js?v=68"></script>
+  <script src="stock.js?v=68"></script>
+  <script src="scan.js?v=68"></script>
+  <script src="loading.js?v=68"></script>
+  <script src="dispatch-send.js?v=68"></script>
 </body>
 </html>

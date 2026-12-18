@@ -8,6 +8,7 @@ const db = supabase.createClient(supabaseUrl, supabaseKey);
 const $ = (id) => document.getElementById(id);
 const views = ['login-view', 'showroom-view', 'search-view', 'tile-view', 'admin-view'];
 let isAdmin = false;
+let isDispatch = false;   // admins and the dispatch coordinator can open DispatchDesk
 let userId = null;
 let lastResults = [];
 let costPin = null;          // remembered until the app is closed, so the PIN is typed once
@@ -144,6 +145,7 @@ async function enterApp() {
   window.resumeDraft?.();   // an unfinished client selection opens again
   const { data } = await db.rpc('is_admin');
   isAdmin = data === true;
+  isDispatch = isAdmin || (await db.rpc('is_dispatch')).data === true;
   $('admin').hidden = !isAdmin;
 }
 
@@ -638,7 +640,7 @@ $('biz-form').addEventListener('submit', async (e) => {
 
 async function loadStaff() {
   const { data } = await db.from('allowed_emails').select('*').order('full_name');
-  $('staff-list').innerHTML = (data || []).map((p) => `<li>${esc(p.full_name || '')} · ${esc(p.email)} · ${p.role === 'admin' ? 'Admin' : 'Sales Executive'}
+  $('staff-list').innerHTML = (data || []).map((p) => `<li>${esc(p.full_name || '')} · ${esc(p.email)} · ${p.role === 'admin' ? 'Admin' : p.role === 'dispatch' ? 'Dispatch coordinator' : 'Sales Executive'}
     <button class="link" data-remove="${esc(p.email)}">Remove</button></li>`).join('');
 }
 

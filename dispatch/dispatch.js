@@ -41,6 +41,7 @@ const IN_HAND = new Set(['received', 'in_stock', 'delivered']);   // nothing lef
 const UNIT = { box: 'box', pcs: 'pcs', sqft: 'sq ft' };
 
 let isAdmin = false;
+let isCoord = false;          // dispatch coordinator: all showrooms, not an admin (Kirti 2026-12-18)
 let myRoom = null;            // the showroom picked on this phone
 let roomShown = 'all';        // an admin can look at all showrooms or one
 let orders = [];
@@ -168,7 +169,7 @@ async function load(force) {
   if (!force && Date.now() - loadedAt < 15000) return true;
   $('loading').hidden = false;
   const since = new Date(Date.now() - 120 * 864e5).toISOString();
-  const rooms = isAdmin ? Object.keys(ROOMS) : [myRoom];
+  const rooms = isAdmin || isCoord ? Object.keys(ROOMS) : [myRoom];
   const [o, i, t] = await Promise.all([
     db.from('dispatch_orders').select('*').in('showroom', rooms).or(`status.eq.open,updated_at.gt.${since}`).order('approved_at', { ascending: false }).limit(1000),
     db.from('loading_items').select('*').in('showroom', rooms).or(`status.neq.delivered,updated_at.gt.${since}`).order('created_at').limit(5000),
@@ -189,7 +190,7 @@ function showView(id) {
   VIEWS.forEach((v) => ($(v).hidden = v !== id));
   const inside = id !== 'v-login' && id !== 'v-room';
   $('tabs').hidden = !inside;
-  $('rooms').hidden = !inside || !isAdmin;
+  $('rooms').hidden = !inside || !(isAdmin || isCoord);
   $('back').hidden = id !== 'v-client';
   document.querySelectorAll('#tabs [data-tab]').forEach((a) => a.classList.toggle('on', `v-${a.dataset.tab}` === id || (id === 'v-client' && a.dataset.tab === 'clients')));
 }
@@ -1625,11 +1626,21 @@ async function start() {
   $('who').textContent = session.user.email;
   $('logout').hidden = false;
   try { myRoom = localStorage.getItem(ROOM_KEY); } catch { myRoom = null; }
-  if (!ROOMS[myRoom]) return pickRoom();
+  const { data: coord } = await db.rpc('is_dispatch');
+  isCoord = coord === true;
+  if (!ROOMS[myRoom]) { if (!isCoord) return pickRoom(); myRoom = 'gsn'; }
   const [{ data: admin }] = await Promise.all([db.rpc('is_admin'), db.rpc('set_my_showroom', { p_showroom: myRoom })]);
   isAdmin = admin === true;
-  roomShown = isAdmin ? 'all' : myRoom;
-  if (!isAdmin) $('who').textContent = `${ROOMS[myRoom].name} · ${session.user.email}`;
+  // DispatchDesk is for the dispatch team only (Kirti 2026-12-16): admins and the dispatch coordinator
+  if (!isAdmin && !isCoord) {
+    showView('v-room');
+    $('v-room').querySelector('h1').textContent = 'DispatchDesk is for the dispatch team';
+    $('room-pick').innerHTML = '<p class="muted">Your login is a Sales Executive login. Ask an admin if you need to use DispatchDesk.</p><p><a class="btn" href="../">Back to SalesDesk</a></p>';
+    return;
+  }
+  roomShown = isAdmin || isCoord ? 'all' : myRoom;
+  if (isCoord && !isAdmin) $('who').textContent = `Dispatch coordinator · ${session.user.email}`;
+  else if (!isAdmin) $('who').textContent = `${ROOMS[myRoom].name} · ${session.user.email}`;
   renderRooms();
   // SalesDesk opens dispatch/?client=12 after sending a quotation
   const sent = new URLSearchParams(location.search).get('client');
