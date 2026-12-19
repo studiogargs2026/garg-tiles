@@ -429,6 +429,8 @@ function renderBulk() {
   if (!b) return;
   b.hidden = !checked.size;
   document.body.classList.toggle('has-bulk', checked.size > 0);
+  const del = document.querySelector('[data-act="items-delete"]');
+  if (del) del.textContent = checked.size ? `Delete ${checked.size} ticked` : `Delete these ${del.dataset.n}`;
   const top = $('bulk-top');
   if (top) top.innerHTML = checked.size ? `<button class="btn small brand" type="button" data-act="bulk-more">Change status of ${checked.size} ticked</button>` : '';
   b.innerHTML = `<b>${checked.size} selected</b>
@@ -803,7 +805,7 @@ document.addEventListener('click', async (e) => {
   if (act === 'truck-share' && tr) shareText(truckTextMsg(tr));
   if (act === 'truck-pic' && tr) truckPicture(tr);
   if (act === 'truck-reached' && tr) truckReached(tr.id);
-  if (act === 'items-delete') { openDelete(filteredItems().map((i) => i.id), 'shown in the list'); return; }
+  if (act === 'items-delete') { if (checked.size) openDelete(items.filter((i) => checked.has(i.id)).map((i) => i.id), 'ticked'); else openDelete(filteredItems().map((i) => i.id), 'shown in the list'); return; }
   if (act === 'items-doc') makeItemsDoc(e.target.closest('[data-act]').dataset.kind);
   if (act === 'share-all') shareText(orderBlocks().map(blockText).join('\n\n────────\n\n'));
   const bi = e.target.closest('[data-b]')?.dataset.b;
@@ -1234,7 +1236,7 @@ function renderItems(keepFocus) {
     <div class="card"><div class="page-h"><div class="icon-sq" style="background:#181818">&#9776;</div>
       <div class="grow"><div class="eyebrow">All items · ${esc(roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name)}</div><h1>${list.length} item${list.length === 1 ? '' : 's'}</h1></div>
       <div class="btn-row"><button class="btn brand" type="button" data-act="items-doc" data-kind="pdf">&#8681; PDF</button><button class="btn" type="button" data-act="items-doc" data-kind="png">Picture</button>
-        ${isAdmin && list.length ? `<button class="btn danger" type="button" data-act="items-delete">Delete these ${list.length}</button>` : ''}</div></div>
+        ${isAdmin && list.length ? `<button class="btn danger" type="button" data-act="items-delete" data-n="${list.length}">${checked.size ? `Delete ${checked.size} ticked` : `Delete these ${list.length}`}</button>` : ''}</div></div>
       <div class="toolbar"><input id="i-q" type="search" placeholder="Search tile, client, brand, order no. or truck" value="${esc(itemQuery)}" autocomplete="off">
         <select id="i-brand" style="width:auto"><option value="">All brands</option>${brands.map((b) => `<option${b === itemBrand ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select>
         <select id="i-firm" style="width:auto"><option value="">Both firms</option>${Object.entries(FIRMS).map(([k, n]) => `<option value="${k}"${k === itemFirm ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
