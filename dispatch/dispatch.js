@@ -98,6 +98,15 @@ function ago(d) {
 function pill(id, outline) { const s = ST[id] || { label: id, color: '#777' }; return `<span class="pill${outline ? ' out' : ''}" style="--c:${s.color}">${esc(s.label)}</span>`; }
 function roomBadge(r) { return ROOMS[r] ? `<span class="badge" style="--c:${ROOMS[r].color}">${esc(ROOMS[r].short)}</span>` : ''; }
 function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2400); }
+// a truck is expected 10 days after it is loaded (Kirti 2026-12-21)
+const ETA_DAYS = 10;
+function etaFrom(d) { const x = new Date(`${(d || new Date().toISOString()).slice(0, 10)}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + ETA_DAYS); return x.toISOString().slice(0, 10); }
+// typing a new "Loaded on" date moves the expected date too, unless someone changed that by hand
+document.addEventListener('input', (e) => {
+  const pair = { 's-tlo': 's-teta', 't-lo': 't-eta' }[e.target.id];
+  if (pair) { const eta = $(pair); if (eta && !eta.dataset.hand) eta.value = etaFrom(e.target.value); }
+  if (e.target.id === 's-teta' || e.target.id === 't-eta') e.target.dataset.hand = '1';
+});
 function truckOf(id) { return trucks.find((t) => t.id === id); }
 function itemNote(it) {
   const t = truckOf(it.truck_id);
@@ -257,7 +266,7 @@ function renderDashboard() {
       <div class="btn-row"><button class="btn small brand" type="button" data-act="new-order">+ New order</button><button class="btn small" type="button" data-act="paste">&#10227; Update from WhatsApp</button><button class="btn small" type="button" data-act="refresh">&#8635; Refresh</button></div></div></div>
     ${pending.filter((i) => roomShown === 'all' || i.showroom === roomShown).length ? `<a class="appr-banner" href="#/approve"><b>${pending.filter((i) => roomShown === 'all' || i.showroom === roomShown).length} tile${pending.length > 1 ? 's' : ''} waiting for admin approval</b><span>${isAdmin ? 'Tap to approve' : 'They join DispatchDesk once an admin approves them'}</span></a>` : ''}
     <div class="kpis">
-      <a class="kpi" href="#/items" style="--c:#181818"><small>All items</small><b>${list.filter((i) => i.status !== 'delivered').length}</b><span>${esc(totals(list.filter((i) => i.status !== 'delivered')).text)} · see the full list</span></a>
+      <a class="kpi" href="#/items" style="--c:#181818"><small>All items</small><b>${list.filter((i) => !isGone(i)).length}</b><span>${esc(totals(list.filter((i) => !isGone(i))).text)} · still to dispatch</span></a>
       <a class="kpi" href="#/clients/open" style="--c:#032d60"><small>Open clients</small><b>${open.length}</b><span>${cl.filter((c) => c.closed).length} done</span></a>
       ${kpi('To order', by(['to_order']), ST.to_order.color, '#/orders/order')}
       ${kpi('Under production', by(['ordered', 'not_ready']), ST.ordered.color, '#/orders/check', `box · ${by(['not_ready']).length} not ready${late.length ? `, ${late.length} late` : ''}`)}
@@ -478,7 +487,7 @@ function truckFields(cur) {
         <label>Transporter name<input id="s-ttr" placeholder="e.g. Manoj Cargo" autocomplete="off"></label></div>
       <div class="two"><label>Driver's mobile number<input id="s-tph" type="tel" inputmode="tel" autocomplete="off"></label>
         <label>Loaded on<input id="s-tlo" type="date" value="${new Date().toISOString().slice(0, 10)}"></label></div>
-      <label>Expected to reach us<input id="s-teta" type="date"></label>
+      <label>Expected to reach us (10 days)<input id="s-teta" type="date" value="${etaFrom()}"></label>
     </div></div>`;
 }
 // the truck chosen or typed in the sheet; a new one is saved first. null = not loaded, false = something missing
@@ -490,7 +499,7 @@ async function sheetTruck(room) {
   if (!no) { toast('Type the truck number'); return false; }
   if (!$('s-tph').value.trim()) { toast("Type the driver's mobile number"); return false; }
   const { data, error } = await db.from('loading_trucks').insert({ showroom: room, truck_no: no, transporter: $('s-ttr').value.trim() || null,
-    driver_phone: $('s-tph').value.trim() || null, loaded_on: $('s-tlo').value || null, eta: $('s-teta').value || null }).select('id').single();
+    driver_phone: $('s-tph').value.trim() || null, loaded_on: $('s-tlo').value || null, eta: $('s-teta').value || etaFrom($('s-tlo').value) }).select('id').single();
   if (error) { toast('Could not save the truck. Check your internet.'); return false; }
   return data.id;
 }
@@ -1210,37 +1219,62 @@ async function applyPaste(btn) {
 // ---------- all items: every tile whatever its status ----------
 
 let itemQuery = '';
-let itemStatus = 'open';          // 'open' (not delivered), 'all', or a status id
+let itemStatus = 'open';          // 'open' (all still to dispatch) or a status id
+// once a tile is on a truck it leaves All items and lives under Material Dispatched;
+// a search still finds it, in "Dispatch history" (Kirti 2026-12-21)
+const GONE = ['loaded', 'received', 'delivered'];
+const isGone = (i) => GONE.includes(i.status);
+function itemHay(i) { const t = truckOf(i.truck_id); return [i.name, i.brand, i.client, sizeText(i.size), sizeMm(i.size), i.finish, i.order_no, t?.truck_no, t?.transporter].join(' ').toLowerCase(); }
+function loadedOn(i) { const t = truckOf(i.truck_id); return t?.loaded_on || [...(i.log || [])].reverse().find((h) => h.status === 'loaded')?.at || null; }
+function historyItems() {
+  const w = itemQuery.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!w.length) return [];
+  return items.filter((i) => isGone(i) && (roomShown === 'all' || i.showroom === roomShown) && (!itemBrand || (i.brand || '') === itemBrand) && (!itemFirm || billTo(i) === itemFirm) && w.every((x) => itemHay(i).includes(x)))
+    .sort((a, b) => (loadedOn(b) || b.updated_at || '').localeCompare(loadedOn(a) || a.updated_at || ''));
+}
+function historyCard() {
+  const h = historyItems();
+  if (!itemQuery.trim()) return '';
+  return `<div class="card"><div class="card-h"><div class="grow"><h2>Dispatch history</h2><span class="sub">${h.length ? `Tiles matching "${esc(itemQuery.trim())}" already sent on a truck` : `No tile matching "${esc(itemQuery.trim())}" has been sent on a truck yet`}</span></div></div>
+    ${h.length ? `<table class="tbl stack nochk"><thead><tr><th>Tile</th><th>Client</th><th class="r">Qty</th><th>Ordered</th><th>Loaded</th><th>Truck</th><th>Now</th></tr></thead><tbody>
+    ${h.map((it) => { const t = truckOf(it.truck_id); return `<tr><td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
+      <td data-l="Client">${esc(it.client || 'Our stock')} ${roomShown === 'all' ? roomBadge(it.showroom) : ''}<span class="sub">${esc(FIRMS[billTo(it)])}</span></td>
+      <td class="r" data-l="Qty">${qtyText(it.qty, it.unit)}${kgOf(it) != null ? `<span class="sub">${weightText(kgOf(it))}</span>` : ''}</td>
+      <td data-l="Ordered">${day(it.created_at)}${it.order_no ? `<span class="sub">${esc(it.order_no)}</span>` : ''}</td>
+      <td data-l="Loaded">${loadedOn(it) ? day(loadedOn(it)) : '–'}</td>
+      <td data-l="Truck">${t ? `<b>${esc(t.truck_no)}</b>${t.transporter || t.driver_phone ? `<span class="sub">${esc([t.transporter, t.driver_phone].filter(Boolean).join(' · '))}</span>` : ''}` : '–'}</td>
+      <td>${pill(it.status)}</td></tr>`; }).join('')}</tbody></table>` : ''}</div>`;
+}
 let itemBrand = '';
 let itemFirm = '';
 
 function filteredItems() {
   const w = itemQuery.toLowerCase().split(/\s+/).filter(Boolean);
   return shownItems().filter((i) => {
-    if (itemStatus === 'open' ? i.status === 'delivered' : itemStatus !== 'all' && i.status !== itemStatus) return false;
+    if (isGone(i) || (itemStatus !== 'open' && i.status !== itemStatus)) return false;
     if (itemBrand && (i.brand || '') !== itemBrand) return false;
     if (itemFirm && billTo(i) !== itemFirm) return false;
-    const t = truckOf(i.truck_id);
-    const hay = [i.name, i.brand, i.client, sizeText(i.size), sizeMm(i.size), i.finish, i.order_no, t?.truck_no, t?.transporter].join(' ').toLowerCase();
+    const hay = itemHay(i);
     return w.every((x) => hay.includes(x));
   }).sort((a, b) => (a.brand || '~').localeCompare(b.brand || '~') || STATUS.findIndex((s) => s.id === a.status) - STATUS.findIndex((s) => s.id === b.status) || a.name.localeCompare(b.name));
 }
 
 function renderItems(keepFocus) {
-  const base = shownItems();
+  if (GONE.includes(itemStatus) || itemStatus === 'all') itemStatus = 'open';
+  const base = shownItems().filter((i) => !isGone(i));
   const list = filteredItems();
   const t = totals(list);
   const brands = [...new Set(base.map((i) => i.brand).filter(Boolean))].sort();
-  const count = (id) => base.filter((i) => (id === 'open' ? i.status !== 'delivered' : id === 'all' ? true : i.status === id)).length;
+  const count = (id) => base.filter((i) => id === 'open' || i.status === id).length;
   $('v-items').innerHTML = `
     <div class="card"><div class="page-h"><div class="icon-sq" style="background:#181818">&#9776;</div>
       <div class="grow"><div class="eyebrow">All items · ${esc(roomShown === 'all' ? 'All showrooms' : ROOMS[roomShown].name)}</div><h1>${list.length} item${list.length === 1 ? '' : 's'}</h1></div>
       <div class="btn-row"><button class="btn brand" type="button" data-act="items-doc" data-kind="pdf">&#8681; PDF</button><button class="btn" type="button" data-act="items-doc" data-kind="png">Picture</button>
         ${isAdmin && list.length ? `<button class="btn danger" type="button" data-act="items-delete" data-n="${list.length}">${checked.size ? `Delete ${checked.size} ticked` : `Delete these ${list.length}`}</button>` : ''}</div></div>
-      <div class="toolbar"><input id="i-q" type="search" placeholder="Search tile, client, brand, order no. or truck" value="${esc(itemQuery)}" autocomplete="off">
+      <div class="toolbar"><input id="i-q" type="search" placeholder="Search tile, client, brand, order no. or truck (also finds dispatched tiles)" value="${esc(itemQuery)}" autocomplete="off">
         <select id="i-brand" style="width:auto"><option value="">All brands</option>${brands.map((b) => `<option${b === itemBrand ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select>
         <select id="i-firm" style="width:auto"><option value="">Both firms</option>${Object.entries(FIRMS).map(([k, n]) => `<option value="${k}"${k === itemFirm ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
-      <div class="toolbar chips">${[['open', 'All not delivered', '#032d60'], ...STATUS.map((s) => [s.id, s.label, s.color]), ['all', 'Everything', '#444']].map(([id, l, c]) =>
+      <div class="toolbar chips">${[['open', 'All to dispatch', '#032d60'], ...STATUS.filter((s) => !GONE.includes(s.id)).map((s) => [s.id, s.label, s.color])].map(([id, l, c]) =>
         `<button type="button" class="chip${itemStatus === id ? ' on' : ''}" data-is="${id}" style="--c:${c}">${esc(l)} <b>${count(id)}</b></button>`).join('')}</div>
       <div class="total-bar" style="margin:0;border-radius:0"><span>Total</span><b>${esc(t.text)}</b><span class="weight">${t.kg ? `about ${weightText(t.kg)}` : ''}</span>
         ${list.length ? `<span id="bulk-top" style="margin-left:auto"></span><button class="btn small" type="button" data-act="tick-all">${list.every((i) => checked.has(i.id)) ? 'Untick all' : `Tick all ${list.length}`}</button>` : ''}</div>
@@ -1251,8 +1285,10 @@ function renderItems(keepFocus) {
           <td class="r" data-l="Qty">${qtyText(it.qty, it.unit)}${Number(it.qty) > clientQty(it) && it.client ? `<span class="sub">client ${num(clientQty(it))}</span>` : ''}</td>
           <td>${pill(it.status)}${itemNote(it) ? `<span class="sub">${itemNote(it)}</span>` : ''}</td>
           <td class="r" data-l="Weight">${kgOf(it) != null ? `${it.kg_estimated ? '~' : ''}${weightText(kgOf(it))}` : '–'}</td>
-          <td class="r" data-l="Updated">${ago(it.updated_at)}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">No items match.</p>'}
+          <td class="r" data-l="Updated">${ago(it.updated_at)}</td></tr>`).join('')}</tbody></table>` : `<p class="empty">${itemQuery.trim() ? 'Nothing waiting to dispatch matches.' : 'No items match.'}</p>`}
+      <p class="muted" style="margin:10px 16px;font-size:.85rem">Tiles already on a truck are under <a href="#/trucks">Material Dispatched</a>. Search a tile name to see its dispatch history.</p>
     </div>
+    ${historyCard()}
     <div id="bulk" class="bulk" hidden></div>`;
   renderBulk();
   const q = $('i-q');
@@ -1277,7 +1313,7 @@ async function makeItemsDoc(kind) {
   if (!list.length) return toast('No items to put in the list');
   toast('Making it…');
   const t = totals(list);
-  const label = itemStatus === 'open' ? 'All not delivered' : itemStatus === 'all' ? 'Everything' : ST[itemStatus].label;
+  const label = itemStatus === 'open' ? 'All to dispatch' : ST[itemStatus].label;
   const pages = await drawPages({
     room: roomShown, title: 'All items',
     lines: [{ text: [label, itemBrand, itemFirm && FIRMS[itemFirm], itemQuery && `"${itemQuery}"`, today()].filter(Boolean).join('   ·   '), color: '#5c5c5c' },
@@ -1378,13 +1414,13 @@ function truckForm(t = {}) {
       <label>Driver's mobile number<input id="t-ph" type="tel" inputmode="tel" value="${esc(t.driver_phone || '')}" autocomplete="off"></label></div>
     <div class="two"><label>Transporter name<input id="t-tr" value="${esc(t.transporter || '')}" autocomplete="off"></label>
       <label>Loaded on<input id="t-lo" type="date" value="${esc(t.loaded_on || new Date().toISOString().slice(0, 10))}"></label></div>
-    <div class="two"><label>Expected to reach us<input id="t-eta" type="date" value="${esc(t.eta || '')}"></label>
+    <div class="two"><label>Expected to reach us (10 days)<input id="t-eta" type="date" value="${esc(t.eta || etaFrom(t.loaded_on))}"${t.eta ? ' data-hand="1"' : ''}></label>
       <label>Invoice / note<input id="t-note" value="${esc(t.note || '')}" autocomplete="off"></label></div>`;
 }
 function truckFormValues() {
   const v = (id) => $(id).value.trim();
   return { truck_no: v('t-no').toUpperCase().replace(/\s+/g, ''), driver_phone: v('t-ph') || null, transporter: v('t-tr') || null,
-    loaded_on: v('t-lo') || null, eta: v('t-eta') || null, note: v('t-note') || null };
+    loaded_on: v('t-lo') || null, eta: v('t-eta') || etaFrom(v('t-lo')), note: v('t-note') || null };
 }
 
 // ---------- reading an invoice / dispatch paper ----------
