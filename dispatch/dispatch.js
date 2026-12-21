@@ -244,7 +244,7 @@ $('back').addEventListener('click', () => (history.length > 1 ? history.back() :
 
 function renderDashboard() {
   const list = shownItems();
-  const cl = clients();
+  const cl = people();
   const open = cl.filter((c) => !c.closed);
   const by = (ids) => list.filter((i) => ids.includes(i.status));
   const kpi = (label, its, color, href, sub) => {
@@ -338,7 +338,7 @@ function clientTable(list) {
     ${list.map((c) => {
       const pct = c.items.length ? Math.round((c.done / c.items.length) * 100) : 0;
       return `<tr class="click" data-go="#/client/${encodeURIComponent(c.key)}">
-        <td><b>${esc(c.name)}</b><span class="sub">${roomBadge(c.room)} ${c.order?.quote_no ? `Quote ${esc(c.order.quote_no)}` : c.order ? '' : 'From the Loading list'}</span></td>
+        <td><b>${esc(c.name)}</b><span class="sub">${roomBadge(c.room)} ${c.members ? `${c.members.length} orders` : c.order?.quote_no ? `Quote ${esc(c.order.quote_no)}` : c.order ? '' : 'From the Loading list'}</span></td>
         <td data-l="Tiles">${c.items.length} · ${esc(totals(c.items.map((i) => ({ ...i, qty: clientQty(i) }))).text)}</td>
         <td><div class="prog"><i style="width:${pct}%"></i></div><span class="sub">${c.done} of ${c.items.length} in hand</span></td>
         <td>${c.closed ? pill('delivered', true) : c.stage ? pill(c.stage) : ''}</td>
@@ -361,7 +361,7 @@ const CLIENT_FILTERS = [
 function renderClients() {
   const f = CLIENT_FILTERS.find(([k]) => k === clientFilter) || CLIENT_FILTERS[0];
   const words = clientQuery.toLowerCase().split(/\s+/).filter(Boolean);
-  const list = clients().filter(f[2]).filter((c) => {
+  const list = people().filter(f[2]).filter((c) => {
     const hay = [c.name, c.order?.quote_no, c.order?.phone, ...c.items.map((i) => `${i.name} ${i.brand}`)].join(' ').toLowerCase();
     return words.every((w) => hay.includes(w));
   }).sort((a, b) => (a.updated < b.updated ? 1 : -1));
@@ -381,8 +381,32 @@ function renderClients() {
 const STOCK_NOTE = 'Stock order';
 function isStockOrder(o) { return !!o && !o.selection_id && (o.note || '').startsWith(STOCK_NOTE); }
 // all orders of the same client (same name and showroom), this one included
-function sameClient(c) { const n = c.name.trim().toLowerCase(); return clients().filter((x) => x.room === c.room && x.name.trim().toLowerCase() === n && !isStockOrder(x.order)); }
-function findClient(key) { return clients().find((c) => c.key === key) || null; }
+// same client = same showroom + same name, ignoring capitals, dots and spaces ("S PRADHAN" = "S. Pradhan")
+function normName(n) { return (n || '').toLowerCase().replace(/[.\s]+/g, ' ').trim(); }
+function personKey(c) { return `p${c.room}|${normName(c.name)}`; }
+function sameClient(c) { const n = normName(c.name); return clients().filter((x) => x.room === c.room && normName(x.name) === n && !isStockOrder(x.order)); }
+// one client with several orders is shown as one (Kirti 2026-12-21): a combined client under a "p" key
+function combine(group) {
+  const byDate = [...group].sort((a, b) => (b.order?.approved_at || b.updated || '').localeCompare(a.order?.approved_at || a.updated || ''));
+  const its = group.flatMap((g) => g.items);
+  const c = { key: personKey(group[0]), name: byDate.find((g) => g.order)?.name || group[0].name, room: group[0].room, order: byDate.find((g) => g.order)?.order || null,
+    members: byDate, keys: new Set(group.map((g) => g.key)), items: its, updated: group.map((g) => g.updated).sort().pop() };
+  c.done = its.filter((i) => IN_HAND.has(i.status)).length;
+  c.delivered = its.filter((i) => i.status === 'delivered').length;
+  c.closed = group.every((g) => g.closed);
+  c.stage = its.length ? STATUS.find((st) => its.some((i) => i.status === st.id))?.id : 'to_order';
+  return c;
+}
+// the clients list: every order of the same client on one row
+function people() {
+  const m = new Map();
+  for (const c of clients()) { const k = isStockOrder(c.order) ? c.key : personKey(c); if (!m.has(k)) m.set(k, []); m.get(k).push(c); }
+  return [...m.values()].map((g) => (g.length > 1 ? combine(g) : g[0]));
+}
+function findClient(key) {
+  if (key[0] === 'p') { const g = clients().filter((c) => !isStockOrder(c.order) && personKey(c) === key); return g.length ? (g.length > 1 ? combine(g) : g[0]) : null; }
+  return clients().find((c) => c.key === key) || null;
+}
 
 function renderClient(key) {
   const c = findClient(key);
@@ -398,6 +422,7 @@ function renderClient(key) {
         <div class="btn-row">
           <button class="btn brand" type="button" data-act="status-doc">&#8681; Status for client</button>
           ${isStockOrder(o) ? '' : '<button class="btn" type="button" data-act="another-order">+ Another order</button>'}
+          ${!viewOnly && !isStockOrder(o) ? '<button class="btn" type="button" data-act="merge-client">Merge with another name</button>' : ''}
           ${o ? `<button class="btn" type="button" data-act="close-client">${o.status === 'done' ? 'Open again' : 'Mark client done'}</button>` : ''}
         </div></div>
       <div class="facts">
@@ -409,8 +434,9 @@ function renderClient(key) {
         <div><small>Weight</small><b>${kg ? weightText(kg) : '–'}</b></div>
         <div><small>In hand</small><b>${c.done} of ${all}</b></div>
       </div>
-      ${(() => { const sib = sameClient(c).filter((x) => x.key !== c.key); return sib.length ? `<div class="sib">This client has ${sib.length + 1} orders: ${[c, ...sib].sort((a, b) => (a.order?.approved_at || '').localeCompare(b.order?.approved_at || '')).map((x, k) => x.key === c.key ? `<b>Order ${k + 1} (this one)</b>` : `<a href="#/client/${x.key}">Order ${k + 1}${x.order?.quote_no ? ` · ${esc(x.order.quote_no)}` : ''} · ${day(x.order?.approved_at || x.updated)} · ${x.items.length} tile${x.items.length === 1 ? '' : 's'}</a>`).join(' · ')}</div>` : ''; })()}
-      ${(() => { const w = pending.filter((i) => clientKey(i) === c.key); return w.length ? `<a class="appr-banner" href="#/approve"><b>${w.length} more tile${w.length > 1 ? 's' : ''} waiting for admin approval</b><span>${esc(w.map((i) => i.name).join(', '))}</span></a>` : ''; })()}
+      ${c.members ? `<div class="sib">${c.members.length} orders shown together: ${c.members.map((x, k) => `<a href="#/client/${encodeURIComponent(x.key)}">${x.order?.quote_no ? esc(x.order.quote_no) : `Order ${c.members.length - k}`} · ${day(x.order?.approved_at || x.updated)} · ${x.items.length} tile${x.items.length === 1 ? '' : 's'}</a>`).join(' · ')}</div>` : ''}
+      ${(() => { if (c.members) return ''; const sib = sameClient(c).filter((x) => x.key !== c.key); return sib.length ? `<div class="sib">This client has ${sib.length + 1} orders: ${[c, ...sib].sort((a, b) => (a.order?.approved_at || '').localeCompare(b.order?.approved_at || '')).map((x, k) => x.key === c.key ? `<b>Order ${k + 1} (this one)</b>` : `<a href="#/client/${x.key}">Order ${k + 1}${x.order?.quote_no ? ` · ${esc(x.order.quote_no)}` : ''} · ${day(x.order?.approved_at || x.updated)} · ${x.items.length} tile${x.items.length === 1 ? '' : 's'}</a>`).join(' · ')}</div>` : ''; })()}
+      ${(() => { const w = pending.filter((i) => (c.keys ? c.keys.has(clientKey(i)) : clientKey(i) === c.key)); return w.length ? `<a class="appr-banner" href="#/approve"><b>${w.length} more tile${w.length > 1 ? 's' : ''} waiting for admin approval</b><span>${esc(w.map((i) => i.name).join(', '))}</span></a>` : ''; })()}
       <div class="path">${STAGES.map((s, k) => `<div class="${counts[k] ? (k >= 4 ? 'done' : 'has') : ''}"><b>${counts[k]}</b>${esc(s.label)}</div>`).join('')}</div>
     </div>
     <div class="card">
@@ -599,6 +625,26 @@ $('sheet').addEventListener('click', async (e) => {
     closeSheet(); route();
     return;
   }
+  if (act === 'merge-go') {
+    const c = findClient($('v-client').dataset.key);
+    const o = $('m-other').value && findClient($('m-other').value);
+    if (!c || !o) return toast('Pick the other name');
+    const parts = o.members || [o];
+    const orderIds = parts.filter((x) => x.order).map((x) => x.order.id);
+    const itemIds = [...items, ...pending].filter((i) => parts.some((x) => x.key === clientKey(i))).map((i) => i.id);
+    if (!confirm(`Move ${itemIds.length} tile${itemIds.length === 1 ? '' : 's'} of "${o.name}" under "${c.name}"?`)) return;
+    e.target.disabled = true;
+    const res = await Promise.all([
+      orderIds.length ? db.from('dispatch_orders').update({ client: c.name }).in('id', orderIds) : { error: null },
+      itemIds.length ? db.from('loading_items').update({ client: c.name }).in('id', itemIds) : { error: null },
+    ]);
+    e.target.disabled = false;
+    if (res.some((r) => r.error)) return toast('Could not merge. Check your internet.');
+    closeSheet(); await load(true);
+    const key = personKey(c); location.hash = `#/client/${encodeURIComponent(key)}`; renderClient(key);
+    toast(`Merged into ${c.name}`);
+    return;
+  }
   if (act === 'save-order') {
     const v = (id) => $(id).value.trim();
     const stock = $('o-kind').value === 'stock';
@@ -752,9 +798,19 @@ document.addEventListener('click', async (e) => {
   if (act === 'bulk-more') openMany();
   if (act === 'close-client') {
     const c = findClient($('v-client').dataset.key);
-    const { error } = await db.from('dispatch_orders').update({ status: c.order.status === 'done' ? 'open' : 'done' }).eq('id', c.order.id);
+    const ids = c.members ? c.members.filter((x) => x.order).map((x) => x.order.id) : [c.order.id];
+    const { error } = await db.from('dispatch_orders').update({ status: c.order.status === 'done' ? 'open' : 'done' }).in('id', ids);
     if (error) return toast('Could not save. Check your internet.');
     await load(true); renderClient(c.key); toast(c.order.status === 'done' ? 'Opened again' : 'Client marked done');
+  }
+  if (act === 'merge-client') {
+    const c = findClient($('v-client').dataset.key);
+    const others = people().filter((x) => x.room === c.room && !isStockOrder(x.order) && normName(x.name) !== normName(c.name)).sort((a, b) => a.name.localeCompare(b.name));
+    if (!others.length) return toast('No other client in this showroom to merge with');
+    openSheet(`<h2>Merge into ${esc(c.name)}</h2><p class="muted">If the same client's order was made under another name, pick that name. All its orders and tiles move under <b>${esc(c.name)}</b>, and the two are shown as one client.</p>
+      <label>The other name<select id="m-other"><option value="">Pick a client…</option>${others.map((x) => `<option value="${esc(x.key)}">${esc(x.name)} · ${x.items.length} tile${x.items.length === 1 ? '' : 's'}${x.order?.quote_no ? ` · ${esc(x.order.quote_no)}` : ''}</option>`).join('')}</select></label>
+      <div class="btn-row"><button class="btn brand" type="button" data-act="merge-go" style="flex:1">Merge</button><button class="btn" type="button" data-act="close">Cancel</button></div>`);
+    return;
   }
   if (act === 'status-doc') openStatusDoc();
   if (act === 'appr-ticked') return approve([...apprChecked]);
@@ -780,7 +836,7 @@ document.addEventListener('click', async (e) => {
   if (act === 'new-order' || act === 'another-order') {
     const c0 = act === 'another-order' ? findClient($('v-client').dataset.key) : null;
     const room = c0 ? c0.room : roomShown === 'all' ? myRoom : roomShown;
-    const names = [...new Set(clients().filter((x) => !isStockOrder(x.order)).map((x) => x.name.trim()))].sort();
+    const names = [...new Set(people().filter((x) => !isStockOrder(x.order)).map((x) => x.name.trim()))].sort();
     openSheet(`<h2>${c0 ? `Another order for ${esc(c0.name)}` : 'New order'}</h2><p class="muted">${c0 ? 'A new order for the same client. It stays separate, and each order page links to the others.' : 'For a stock order, an extra order, or a client whose quotation was not made in SalesDesk. Pick an existing client name to link it to their other orders.'} Next you add the tiles.</p>
       <label>What is it?<select id="o-kind"><option value="client">Order for a client</option><option value="stock">Stock order (for our godown)</option></select></label>
       <div id="o-cl"><div class="two"><label>Client name<input id="o-client" list="o-names" autocomplete="off" value="${esc(c0?.name || '')}" placeholder="type or pick an existing client"></label><label>Phone (optional)<input id="o-phone" type="tel" inputmode="tel" autocomplete="off" value="${esc(c0?.order?.phone || '')}"></label></div>
