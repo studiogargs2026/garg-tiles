@@ -447,7 +447,7 @@ function renderClient(key) {
           const cq = clientQty(it); const extra = Number(it.qty) - cq; const w = kgOf(it);
           return `<tr class="click${checked.has(it.id) ? ' on' : ''}" data-item="${it.id}">
             <td class="chk"><input type="checkbox" data-check="${it.id}"${checked.has(it.id) ? ' checked' : ''} aria-label="Select"></td>
-            <td><b>${esc(it.name)}</b><span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
+            <td><b>${esc(it.name)}</b>${isAdmin ? ` <button class="linkbtn edit-tile" type="button" data-act="edit-tile" data-i="${it.id}">&#9998; Edit</button>` : ''}<span class="sub">${esc([it.brand, sizeText(it.size), it.finish].filter(Boolean).join(' · '))}</span></td>
             <td class="r" data-l="Client needs">${qtyText(cq, it.unit)}</td>
             <td class="r" data-l="Factory order">${it.status === 'in_stock' ? '<span class="muted">From our stock</span>' : `${qtyText(it.qty, it.unit)}${extra > 0 ? `<span class="sub">+${num(extra)} for our stock</span>` : ''}`}</td>
             <td>${pill(it.status)}${itemNote(it) ? `<span class="sub">${itemNote(it)}</span>` : ''}</td>
@@ -542,9 +542,9 @@ function openItem(id) {
     <div class="sec"><h3>Status</h3>${statusPicker(it.status)}</div>
     ${truckFields(it.truck_id)}
     <div class="sec">
-      <label>Tile name<input id="s-name" value="${esc(it.name || '')}"></label>
+      ${isAdmin ? `<label>Tile name<input id="s-name" value="${esc(it.name || '')}"></label>
       <div class="two"><label>Size<input id="s-size" value="${esc(it.size || '')}"></label>
-        <label>Finish<input id="s-fin" value="${esc(it.finish || '')}" placeholder="e.g. Glossy, Matt"></label></div>
+        <label>Finish<input id="s-fin" value="${esc(it.finish || '')}" placeholder="e.g. Glossy, Matt"></label></div>` : ''}
       <div class="two"><label>Client needs (${UNIT[it.unit]})<input id="s-cq" type="number" inputmode="decimal" value="${clientQty(it)}"></label>
         <label>Factory order (${UNIT[it.unit]})<input id="s-qty" type="number" inputmode="decimal" value="${num(it.qty).replace(/,/g, '')}"></label></div>
       <p class="muted" style="margin:-4px 0 10px;font-size:.8rem">Order more than the client needs to keep the rest in our stock. Example: client 10, factory order 30.</p>
@@ -584,12 +584,12 @@ $('sheet').addEventListener('click', async (e) => {
   if (act === 'close') return closeSheet();
   if (act === 'save-item') {
     const it = items.find((i) => i.id === sheetIds[0]) || pending.find((i) => i.id === sheetIds[0]);
-    if (!$('s-name').value.trim()) return toast('Type the tile name');
+    if ($('s-name') && !$('s-name').value.trim()) return toast('Type the tile name');
     const qty = Number($('s-qty').value), cq = Number($('s-cq').value);
     if (!(qty > 0)) return toast('Type the factory order quantity');
     const patch = { status: sheetStatus, qty, client_qty: cq >= 0 ? Math.min(cq, qty) : null, order_no: $('s-ono').value.trim() || null,
       ready_by: sheetStatus === 'not_ready' ? $('s-rb').value || null : null, note: $('s-note').value.trim() || null,
-      name: $('s-name').value.trim(), size: $('s-size').value.trim() || null, finish: $('s-fin').value.trim() || null,
+      ...($('s-name') ? { name: $('s-name').value.trim(), size: $('s-size').value.trim() || null, finish: $('s-fin').value.trim() || null } : {}),
       brand: $('s-brand').value.trim() || it.brand, kg_per_box: Number($('s-kg').value) > 0 ? Number($('s-kg').value) : it.kg_per_box };
     if (Number($('s-kg').value) > 0 && Number($('s-kg').value) !== Number(it.kg_per_box)) patch.kg_estimated = false;
     if (cq > qty) return toast('The factory order cannot be less than what the client needs');
@@ -758,7 +758,7 @@ document.addEventListener('click', async (e) => {
   const go = e.target.closest('[data-go]');
   if (go && !e.target.closest('a, button, input')) { location.hash = go.dataset.go; return; }
   const row = e.target.closest('tr[data-item]');
-  if (row && !e.target.closest('td.chk')) return openItem(Number(row.dataset.item));
+  if (row && !e.target.closest('td.chk, [data-act]')) return openItem(Number(row.dataset.item));
   const bulk = e.target.closest('[data-bulk]');
   if (bulk) { bulk.disabled = true; if (await setStatus([...checked], bulk.dataset.bulk)) { checked.clear(); route(); } return; }
   if (e.target.closest('[data-act="bulk-load"]')) { openMany(); sheetStatus = 'loaded'; document.querySelector('#sheet [data-pick="loaded"]')?.classList.add('on'); $('s-truck').hidden = false; return; }
@@ -824,6 +824,7 @@ document.addEventListener('click', async (e) => {
   }
   if (act === 'appr-all') return approve(pending.filter((i) => roomShown === 'all' || i.showroom === roomShown).map((i) => i.id));
   if (act === 'appr-group') { const g = e.target.closest('[data-g]').dataset.g; return approve(pending.filter((i) => (clientKey(i) || `x${i.id}`) === g).map((i) => i.id)); }
+  if (act === 'edit-tile') { openItem(Number(e.target.closest('[data-i]').dataset.i)); setTimeout(() => $('s-name')?.focus(), 50); return; }
   if (act === 'appr-edit') return openItem(Number(e.target.closest('[data-i]').dataset.i));
   if (act === 'appr-one') return approve([Number(e.target.closest('[data-i]').dataset.i)]);
   if (act === 'appr-no') {
