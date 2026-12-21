@@ -221,3 +221,4 @@ body.has-bulk #main { padding-bottom: 120px; }
 #bulk-top:empty { display: none; }
 #bulk-top + [data-act="tick-all"] { margin-left: 8px; }
 .rb-total td { background: #eef4ff; border-top: 2px solid var(--navy); }
+.edit-tile { font-size: .82rem; margin-left: 6px; }
