@@ -5,9 +5,16 @@
         "source": "github",
         "repo": "AgriciDaniel/claude-seo"
       }
+    },
+    "ai-marketing-hub-claude-ads": {
+      "source": {
+        "source": "github",
+        "repo": "AgriciDaniel/claude-ads"
+      }
     }
   },
   "enabledPlugins": {
-    "claude-seo@agricidaniel-claude-seo": true
+    "claude-seo@agricidaniel-claude-seo": true,
+    "paid-ads@ai-marketing-hub-claude-ads": true
   }
 }
