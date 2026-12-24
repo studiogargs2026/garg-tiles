@@ -19,7 +19,7 @@ let sel = null;              // the selection or quotation being edited
 let listKind = 'selection';  // which list is open
 
 function blankSelection(kind) {
-  const s = { id: null, quote_no: '', client: '', showroom, data: { address: '', phone: '', nameStyle: 'real', pictures: true, labour: '', notes: '', gst: 'in', gstRate: 18, areas: [] } };
+  const s = { id: null, quote_no: '', client: '', showroom, data: { address: '', phone: '', nameStyle: 'real', pictures: true, labour: '', notes: '', gst: 'in', gstRate: 18, areas: [], salesman: '', ref: {}, charges: [] } };
   if (kind) s.data.kind = kind;
   return s;
 }
@@ -293,7 +293,7 @@ async function openSelections(kind = listKind) {
   $('sel-admin').hidden = !isAdmin;
   // the database only gives each person their own; admins get everyone's
   const [{ data, error }, people, shares] = await Promise.all([
-    db.from('selections').select('id, client, quote_no, created_at, updated_at, showroom, created_by, total, kind:data->>kind, phone:data->>phone').order('updated_at', { ascending: false }).limit(1000),
+    db.from('selections').select('id, client, quote_no, created_at, updated_at, showroom, created_by, total, kind:data->>kind, phone:data->>phone, address:data->>address, salesman:data->>salesman, status:data->>status, follow:data->>follow, refname:data->ref->>name, reftype:data->ref->>type').order('updated_at', { ascending: false }).limit(1000),
     isAdmin ? staffNames() : {},
     loadShares(),
   ]);
@@ -349,11 +349,12 @@ function showSelectionList() {
   const mine = allSelections.filter((s) => (!room || roomOf(s) === room) && (!person || s.created_by === person));
   const words = $('sel-search').value.toLowerCase().split(/\s+/).filter(Boolean);
   const found = (s) => { const text = [s.client, s.quote_no, s.phone].join(' ').toLowerCase(); return words.every((w) => text.includes(w)); };
-  const rows = mine.filter((s) => kindOf(s) === listKind && found(s));
-  if (isAdmin) summary(mine);
+  const rows = mine.filter((s) => kindOf(s) === listKind && found(s) && statusMatch(s) && inMonth(s));
+  if (isAdmin) summary(mine.filter(inMonth));
+  listExtras(mine);
   const tag = (s) => `<span class="room-tag ${roomOf(s)}">${SHOWROOMS[roomOf(s)].code}</span>`;
   $('sel-list').innerHTML = rows.length ? rows.map((s) => `<li class="card sel-row"><button data-sel="${s.id}">
-      <span><b>${esc(s.client)}</b>${isAdmin ? tag(s) : ''}${isAdmin ? `<span class="who">by ${esc(staff[s.created_by] || 'Unknown')}</span>` : ''}${sharedNote(s)}</span>
+      <span><b>${esc(s.client)}</b>${listKind === 'quotation' ? statusChip(s) : ''}${isAdmin ? tag(s) : ''}${s.salesman ? `<span class="who">${esc(s.salesman)}</span>` : isAdmin ? `<span class="who">by ${esc(staff[s.created_by] || 'Unknown')}</span>` : ''}${sharedNote(s)}</span>
       <span class="muted">${s.quote_no ? 'Quote ' + esc(s.quote_no) + ' · ' : ''}${s.total && listKind === 'quotation' ? '₹' + money(s.total) + ' · ' : ''}${new Date(s.created_at || s.updated_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}<span class="edited">Last edited ${editedAt(s.updated_at)}</span></span>
     </button></li>`).join('') : `<li class="muted">${allSelections.some((s) => kindOf(s) === listKind) ? (words.length ? 'No client matches this search.' : 'Nothing matches these filters.') : `No ${listKind}s yet. Tap "New ${listKind}" to start one.`}</li>`;
 }
@@ -370,23 +371,10 @@ function sharedNote(s) {
   return to.length && s.created_by !== userId ? '<span class="shared">Shared with you</span>' : '';
 }
 
-// admin: how many selections and quotations each person made, and the value quoted
-function summary(rows) {
-  const by = {};
-  for (const s of rows) {
-    const k = s.created_by;
-    by[k] ||= { sel: 0, quotes: 0, value: 0 };
-    if (kindOf(s) === 'quotation') { by[k].quotes++; by[k].value += Number(s.total) || 0; } else by[k].sel++;
-  }
-  const all = Object.values(by).reduce((t, r) => ({ sel: t.sel + r.sel, quotes: t.quotes + r.quotes, value: t.value + r.value }), { sel: 0, quotes: 0, value: 0 });
-  const line = (name, r, cls = '') => `<tr class="${cls}"><td>${esc(name)}</td><td>${r.sel}</td><td>${r.quotes}</td><td>₹${money(r.value)}</td></tr>`;
-  $('sel-by-person').innerHTML = '<tr><th>Employee</th><th>Selections</th><th>Quotations</th><th>Quoted value</th></tr>'
-    + Object.entries(by).sort((a, b) => b[1].value - a[1].value).map(([id, r]) => line(staff[id] || 'Unknown', r)).join('')
-    + (Object.keys(by).length > 1 ? line('Total', all, 'all') : '');
-}
+// the admin's table of quotes per Sales Executive is in tracking.js (summary)
 
 $('sel-search').addEventListener('input', showSelectionList);
-['sel-f-room', 'sel-f-person'].forEach((id) => $(id).addEventListener('change', showSelectionList));
+['sel-f-room', 'sel-f-person', 'sel-f-month'].forEach((id) => $(id).addEventListener('change', showSelectionList));
 
 $('nav-sel').addEventListener('click', () => openSelections('selection'));
 $('nav-quote').addEventListener('click', () => openSelections('quotation'));
@@ -453,7 +441,7 @@ function renderSelection() {
   renderShares();
   if (isAdmin) $('sel-room').innerHTML = Object.entries(SHOWROOMS)
     .map(([id, r]) => `<option value="${id}"${id === roomOf(sel) ? ' selected' : ''}>${esc(r.name)}</option>`).join('');
-  $('sel-labour').value = d.labour || '';
+  renderTracking();
   $('sel-disc-all').value = d.discAll || '';
   $('sel-disc2-all').value = d.disc2All || '';
   $('sel-notes').value = d.notes || '';
@@ -614,7 +602,7 @@ async function refreshThumbs() {
 
 function updateTotal() {
   const sub = sel.data.areas.flatMap((a) => a.items).reduce((s, it) => s + amountOf(it), 0);
-  $('sel-total').textContent = `Total: ₹${money(sub + (Number(sel.data.labour) || 0))}`;
+  $('sel-total').textContent = `Total: ₹${money(sub + chargesTotal(sel.data))}`;
 }
 
 // the quotation's grand total (GST added on top when the quotation adds it), kept for the admin summary
@@ -622,7 +610,7 @@ function grandTotal() {
   const d = sel.data;
   const sub = d.areas.flatMap((a) => a.items).reduce((s, it) => s + amountOf(it), 0);
   const gst = d.gst === 'add' ? Math.round(sub * (Number(d.gstRate) || 18) / 100) : 0;
-  return sub + gst + (Number(d.labour) || 0);
+  return sub + gst + chargesTotal(d);
 }
 
 function where(e) {
@@ -860,7 +848,7 @@ $('sel-add-area').addEventListener('click', () => {
 });
 
 [['sel-client', (v) => (sel.client = v)], ['sel-address', (v) => (sel.data.address = v)], ['sel-phone', (v) => (sel.data.phone = v)],
- ['sel-quote-no', (v) => (sel.quote_no = v)], ['sel-labour', (v) => { sel.data.labour = v; updateTotal(); }]]
+ ['sel-quote-no', (v) => (sel.quote_no = v)]]
   .forEach(([id, set]) => $(id).addEventListener('input', (e) => set(e.target.value)));
 $('sel-notes').addEventListener('input', (e) => (sel.data.notes = e.target.value));
 
@@ -1481,6 +1469,7 @@ function changed(force) {
   keepLocal(true);
   clearTimeout(autoTimer);
   if (!sel.client.trim()) return draftNote("Kept on this phone. Type the client's name to also save it online.");
+  if (!(sel.data.salesman || '').trim()) return draftNote("Kept on this phone. Type the Sales Executive's name to also save it online.");
   draftNote('Saving…');
   autoTimer = setTimeout(async () => {
     const ok = await saveSelection(true, true);
@@ -1498,6 +1487,10 @@ function saveSelection(quiet, auto) {
 
 async function saveNow(quiet, auto) {
   if (!sel.client.trim()) { if (!auto) alert("Please type the client's name first."); return false; }
+  if (!(sel.data.salesman || '').trim()) {
+    if (!auto) { alert("Please type the Sales Executive's name first. It is needed on every quotation and selection."); $('sel-salesman').focus(); }
+    return false;
+  }
   const row = { client: sel.client.trim(), quote_no: sel.quote_no || null, data: sel.data, total: grandTotal(), updated_at: new Date().toISOString() };
   if (movedRoom === sel) row.showroom = roomOf(sel);
   const res = sel.id ? await db.from('selections').update(row).eq('id', sel.id).select('id').single()
@@ -1546,7 +1539,7 @@ $('sel-convert').addEventListener('click', async () => {
   if (!(await saveSelection(true))) return;
   const from = kindOf(sel);
   const copy = JSON.parse(JSON.stringify(sel));
-  sel = { ...copy, id: null, quote_no: '', data: { ...copy.data, kind: to } };
+  sel = { ...copy, id: null, quote_no: '', data: { ...freshStatus(copy.data), kind: to } };
   if (!(await saveSelection(true))) return;
   listKind = to;
   renderSelection();
@@ -1569,7 +1562,7 @@ $('sel-dup').addEventListener('click', async () => {
   if (!name.trim()) return alert('Please type a name for the copy.');
   const from = WORD[kindOf(sel)];
   const copy = JSON.parse(JSON.stringify(sel));
-  sel = { ...copy, id: null, quote_no: '', client: name.trim() };
+  sel = { ...copy, id: null, quote_no: '', client: name.trim(), data: freshStatus(copy.data) };
   if (!(await saveSelection(true))) return;
   copiedNames.push(sel.client);
   renderSelection();
@@ -2170,9 +2163,9 @@ async function quotationPdf() {
       }
 
       // totals
-      const labour = Number(d.labour) || 0;
+      const charges = chargeLines(d);
       const gst = gstMode === 'split' ? withGst - subtotal : gstMode === 'add' ? Math.round(subtotal * gstRate / 100) : 0;
-      const grand = subtotal + gst + labour;
+      const grand = subtotal + gst + chargesTotal(d);
       const words = (top, width) => {
         pen(doc, 'Poppins', 'bold', 7.5, C.accentDark);
         doc.text('AMOUNT IN WORDS', M, top + 13, { charSpace: 1 });
@@ -2180,7 +2173,7 @@ async function quotationPdf() {
         doc.text(doc.splitTextToSize(inWords(grand), width), M, top + 28);
       };
       if (part.totals) {
-        const lines = [['Subtotal', subtotal], ...(gstMode !== 'in' ? [[`GST @ ${gstRate}%`, gst]] : []), ...(labour ? [['Labour charges', labour]] : [])];
+        const lines = [['Subtotal', subtotal], ...(gstMode !== 'in' ? [[`GST @ ${gstRate}%`, gst]] : []), ...charges];
         room(lines.length * 20 + 50);
         y += 12;
         const tx = R - 220;
@@ -2268,6 +2261,7 @@ async function quotationPdf() {
 
     pageNumbers(doc, `${SHOWROOMS[roomOf(sel)].name}  ·  Quotation ${sel.quote_no}  ·  ${sel.client}`, 1, false);
     await deliver(doc, `${sel.client} - Quote ${sel.quote_no}.pdf`);
+    markSent();
   } finally {
     busy(false);
   }

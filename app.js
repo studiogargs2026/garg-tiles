@@ -16,6 +16,8 @@ let shownTile = null;
 
 // Each screen change is a step in the phone's history, so Back (ours or the phone's) goes one screen back.
 let current = null;
+// Stock and Photo are switched off for now (Kirti 2026-12-24: not in use); true brings stock on each tile back
+const SHOW_STOCK = false;
 let searchScroll = 0;
 let depth = 0;            // screens above the search screen in the history
 function show(view, remember = true) {
@@ -519,7 +521,7 @@ async function openTile(id) {
   const offers = sortOffers(rows);
   shownTile = { full, offers: offers || [] };
   const costs = isAdmin || costPin ? await lookupCosts(offers || []) : null;
-  const [urls, stock] = await Promise.all([signedUrls([full.image_path]), window.tileStockHtml?.(id).catch(() => '')]);
+  const [urls, stock] = await Promise.all([signedUrls([full.image_path]), SHOW_STOCK ? window.tileStockHtml?.(id).catch(() => '') : '']);
   $('tile').innerHTML = `
     ${urls[full.image_path] ? `<img class="hero" src="${urls[full.image_path]}" alt="${esc(full.name)}">` : ''}
     <h1>${esc(full.name)}</h1>

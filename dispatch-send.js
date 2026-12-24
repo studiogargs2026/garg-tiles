@@ -239,6 +239,7 @@ async function dsSend() {
       l.stockOnly = l.stock === 'stock';
       l.sent = true;
     }
+    markWon();
     await saveSelection(true);
     dsRender();
     $('ds-msg').textContent = '';

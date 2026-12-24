@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SalesDesk">
-  <link rel="stylesheet" href="style.css?v=70">
+  <link rel="stylesheet" href="style.css?v=72">
 </head>
 <body>
   <header class="bar">
@@ -87,8 +87,16 @@
         <div class="filters">
           <select id="sel-f-room" aria-label="Showroom"><option value="">All showrooms</option><option value="gs">Garg's Studio</option><option value="kp">KP Enterprises</option><option value="gsn">Garg &amp; Sons</option></select>
           <select id="sel-f-person" aria-label="Employee"><option value="">Everyone</option></select>
+          <select id="sel-f-month" aria-label="Month"><option value="">All time</option></select>
         </div>
                 <table id="sel-by-person" class="by-person"></table>
+      </div>
+      <div id="fu-box" class="card pad fu-box" hidden></div>
+      <div id="st-filter" class="st-filter" hidden>
+        <button type="button" data-stf="" class="on">All</button>
+        <button type="button" data-stf="open">Open</button>
+        <button type="button" data-stf="won">Won</button>
+        <button type="button" data-stf="lost">Lost</button>
       </div>
       <input id="sel-search" class="sel-search" type="search" placeholder="Search client name, phone or quote no." autocomplete="off" enterkeyhint="search">
       <ul id="sel-list" class="plain sel-list"></ul>
@@ -98,9 +106,37 @@
       <h1>Client selection</h1>
       <p id="sel-draft" class="muted draft-note"></p>
       <div class="card pad">
-        <label>Client name <input id="sel-client" placeholder="e.g. Rocky Singh Ji" autocomplete="off"></label>
+        <label>Client name <input id="sel-client" list="client-names" placeholder="e.g. Rocky Singh Ji" autocomplete="off"></label>
+        <datalist id="client-names"></datalist>
+        <p id="sel-client-note" class="muted client-note" hidden></p>
         <label>Address (for quotation) <input id="sel-address" autocomplete="off"></label>
         <label>Phone (for quotation) <input id="sel-phone" type="tel" autocomplete="off"></label>
+        <label>Sales Executive <span class="must">must fill</span><input id="sel-salesman" list="salesman-names" placeholder="Who is handling this client?" autocomplete="off"></label>
+        <datalist id="salesman-names"></datalist>
+        <div class="ref-box">
+          <p class="ref-head"><b>Reference</b> <span class="muted">optional · who sent this client · never printed on any PDF</span></p>
+          <div class="qty-row">
+            <label>Type<select id="sel-ref-type"><option value="">No reference</option><option>Architect</option><option>Interior designer</option><option>Contractor</option><option>Builder</option><option>Plumber</option><option>Old client</option><option>Other</option></select></label>
+            <label>Name<input id="sel-ref-name" list="ref-names" autocomplete="off"></label>
+          </div>
+          <label>Reference phone<input id="sel-ref-phone" type="tel" autocomplete="off"></label>
+          <datalist id="ref-names"></datalist>
+        </div>
+      </div>
+      <div id="st-card" class="card pad st-card" hidden>
+        <h3>Quote status</h3>
+        <div id="st-btns" class="st-btns">
+          <button type="button" data-st="made">New</button>
+          <button type="button" data-st="sent">Sent</button>
+          <button type="button" data-st="follow">Followed up</button>
+          <button type="button" data-st="won">Won</button>
+          <button type="button" data-st="lost">Lost</button>
+        </div>
+        <label id="st-follow-wrap">Next follow-up on<input id="st-follow" type="date"></label>
+        <label id="st-why-wrap" hidden>Why was it lost?
+          <select id="st-why"><option value="">Choose</option><option>Price too high</option><option>Bought from another shop</option><option>Project on hold</option><option>Did not like the designs</option><option>No reply from client</option><option>Other</option></select>
+        </label>
+        <ul id="st-log" class="plain st-log"></ul>
       </div>
       <div class="card pad qa-card">
         <p id="qa-where" class="qa-where"></p>
@@ -135,7 +171,6 @@
         </div>
         <div class="qty-row" id="sel-q-row">
           <label>Quote number<input id="sel-quote-no" placeholder="made automatically"></label>
-          <label>Labour charges ₹<input id="sel-labour" type="number" inputmode="decimal"></label>
         </div>
         <div class="qty-row disc-all q-only">
           <label>Same discount on all items %<input id="sel-disc-all" type="number" inputmode="decimal" placeholder="e.g. 10"></label>
@@ -165,6 +200,12 @@
             </div>
           </div>
           <p class="muted disc-note">These change all of that brand's fittings in this quotation. You can still change each one in its own box.</p>
+        </div>
+        <div id="ch-card" class="ch-card q-only">
+          <h4>Other charges <span class="muted">transport, labour, loading…</span></h4>
+          <div id="ch-list"></div>
+          <datalist id="charge-names"><option>Transportation</option><option>Labour charges</option><option>Loading and unloading</option><option>Cartage</option><option>Fitting charges</option></datalist>
+          <button id="ch-add" type="button" class="ghost small">+ Add a charge</button>
         </div>
         <label>Notes (printed in both PDFs)<textarea id="sel-notes" rows="3" placeholder="e.g. Skirting in the same tile. Delivery after 10 days."></textarea></label>
         <p id="sel-total" class="price"></p>
@@ -213,12 +254,13 @@
         <button id="sel-pdf" type="button" class="primary">Selection PDF</button>
         <button id="sel-quote" type="button" class="primary">Quotation PDF</button>
         <button id="sel-convert" type="button" class="ghost">Make a quotation</button>
+        <button id="sel-excel" type="button" class="ghost">Excel file</button>
         <button id="sel-dup" type="button" class="ghost">Duplicate</button>
         <button id="sel-dispatch" type="button" class="primary ds-btn">&#10003; Client approved: send to DispatchDesk</button>
       </div>
       <p id="sel-msg" class="muted"></p>
       <button id="sel-delete" type="button" class="ghost del-whole">Delete</button>
-      <p class="muted version">SalesDesk by Garg · App version 68</p>
+      <p class="muted version">SalesDesk by Garg · App version 72</p>
     </section>
 
     <section id="dsend-view" hidden>
@@ -544,23 +586,24 @@
   <nav id="nav" class="nav" hidden>
     <button id="nav-back" type="button"><span aria-hidden="true">‹</span> Back</button>
     <button id="nav-home" type="button"><span aria-hidden="true">⌂</span> Home</button>
-    <button id="nav-photo" type="button"><span aria-hidden="true">◉</span> Photo</button>
-    <button id="nav-stock" type="button"><span aria-hidden="true">▤</span> Stock</button>
+    <button id="nav-photo" type="button" hidden><span aria-hidden="true">◉</span> Photo</button>
+    <button id="nav-stock" type="button" hidden><span aria-hidden="true">▤</span> Stock</button>
     <button id="nav-sel" type="button"><span aria-hidden="true">☰</span> Selections</button>
     <button id="nav-quote" type="button"><span aria-hidden="true">₹</span> Quotes</button>
     <button id="nav-load" type="button"><span aria-hidden="true">📦</span> Sent</button>
   </nav>
 
   <script src="vendor/supabase.js"></script>
-  <script src="config.js?v=70"></script>
-  <script src="app.js?v=70"></script>
-  <script src="search.js?v=70"></script>
+  <script src="config.js?v=72"></script>
+  <script src="app.js?v=72"></script>
+  <script src="search.js?v=72"></script>
   <script src="vendor/jspdf.umd.min.js" defer></script>
-  <script src="selection.js?v=70"></script>
-  <script src="photo.js?v=70"></script>
-  <script src="stock.js?v=70"></script>
-  <script src="scan.js?v=70"></script>
-  <script src="loading.js?v=70"></script>
-  <script src="dispatch-send.js?v=70"></script>
+  <script src="selection.js?v=72"></script>
+  <script src="photo.js?v=72"></script>
+  <script src="stock.js?v=72"></script>
+  <script src="scan.js?v=72"></script>
+  <script src="loading.js?v=72"></script>
+  <script src="dispatch-send.js?v=72"></script>
+  <script src="tracking.js?v=72"></script>
 </body>
 </html>
