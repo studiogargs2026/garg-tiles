@@ -112,19 +112,104 @@ async function fillSuggestions() {
     return true;
   }).slice(0, 400).map((s) => opt(s.client.trim(), s.phone || '')).join('');
   $('ref-names').innerHTML = uniq(allSelections.map((s) => s.refname)).map((n) => opt(n)).join('');
-  if (peopleNames === null) {
-    const { data } = await db.from('allowed_emails').select('full_name, role');
-    peopleNames = (data || []).filter((p) => p.role !== 'dispatch').map((p) => p.full_name);
-  }
-  $('salesman-names').innerHTML = uniq([...allSelections.map((s) => s.salesman), ...peopleNames]).sort().map((n) => opt(n)).join('');
 }
+
+// ---------- drop-downs: Sales Executive and reference ----------
+
+const nameKey = (n) => (n || '').trim().replace(/\s+/g, ' ').toLowerCase();
+const salesKey = (s) => nameKey(s.salesman) || '-';
+const refKey = (s) => nameKey(s.refname) || '-';
+
+// one entry per name (spelling case ignored), shown as most often typed, A to Z
+function namesFrom(list) {
+  const by = new Map();
+  for (const n of list) {
+    const k = nameKey(n);
+    if (!k) continue;
+    const e = by.get(k) || { key: k, forms: {} };
+    const f = n.trim().replace(/\s+/g, ' ');
+    e.forms[f] = (e.forms[f] || 0) + 1;
+    by.set(k, e);
+  }
+  return [...by.values()].map((e) => ({ key: e.key, name: Object.entries(e.forms).sort((a, b) => b[1] - a[1])[0][0] }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// admin filters above the Quotes / Selections list
+function fillNameFilters() {
+  const fill = (id, names, all, none) => {
+    const box = $(id), keep = box.value;
+    box.innerHTML = `<option value="">${all}</option>` + names.map((n) => `<option value="${esc(n.key)}">${esc(n.name)}</option>`).join('') + `<option value="-">${none}</option>`;
+    box.value = [...box.options].some((o) => o.value === keep) ? keep : '';
+  };
+  fill('sel-f-sales', namesFrom(allSelections.map((s) => s.salesman)), 'All Sales Executives', 'Name not filled');
+  fill('sel-f-ref', namesFrom(allSelections.map((s) => s.refname)), 'All references', 'No reference');
+}
+
+function showCount(n, sales, ref) {
+  const label = (id) => $(id).selectedOptions[0]?.textContent || '';
+  const parts = [];
+  if (sales) parts.push(sales === '-' ? 'with no Sales Executive name' : `by ${label('sel-f-sales')}`);
+  if (ref) parts.push(ref === '-' ? 'with no reference' : `from reference ${label('sel-f-ref')}`);
+  const word = listKind === 'quotation' ? 'quotation' : 'selection';
+  $('sel-count').textContent = `${n} ${word}${n === 1 ? '' : 's'}${parts.length ? ' ' + parts.join(' ') : ''}`;
+}
+
+// tap a row of the admin tables to see only those quotes
+$('sel-admin').addEventListener('click', (e) => {
+  const tr = e.target.closest('tr[data-fk]');
+  if (!tr) return;
+  const box = $(tr.dataset.fk === 'sales' ? 'sel-f-sales' : 'sel-f-ref');
+  box.value = box.value === tr.dataset.fv ? '' : tr.dataset.fv;
+  showSelectionList();
+  $('sel-count').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
+// the Sales Executive drop-down on a quotation or selection: every name typed on any quote
+// (from all phones), the admins, and "Add a new name"
+let salesList = null;
+async function loadSalesNames() {
+  const [{ data }, people] = await Promise.all([
+    db.rpc('sales_names'),
+    db.from('allowed_emails').select('full_name, role').eq('role', 'admin'),
+  ]);
+  salesList = namesFrom([...(data || []).map((r) => r.name), ...(people.data || []).map((p) => p.full_name), ...allSelections.map((s) => s.salesman)]);
+}
+function fillSalesSelect() {
+  const box = $('sel-salesman'), cur = (sel.data.salesman || '').trim();
+  const names = namesFrom([...(salesList || []).map((n) => n.name), ...allSelections.map((s) => s.salesman), cur]);
+  const curKey = nameKey(cur), typing = !$('sel-salesman-new-wrap').hidden && box.value === '+';
+  box.innerHTML = '<option value="">Choose who is handling this client</option>'
+    + names.map((n) => `<option value="${esc(n.key === curKey ? cur : n.name)}">${esc(n.key === curKey ? cur : n.name)}</option>`).join('')
+    + '<option value="+">+ Add a new name</option>';
+  box.value = typing ? '+' : cur;
+}
+function renderSalesman() {
+  $('sel-salesman-new-wrap').hidden = true;
+  $('sel-salesman-new').value = '';
+  fillSalesSelect();
+  if (salesList === null) loadSalesNames().then(() => { if (current === 'selection-view') fillSalesSelect(); });
+}
+$('sel-salesman').addEventListener('change', (e) => {
+  const v = e.target.value, adding = v === '+';
+  $('sel-salesman-new-wrap').hidden = !adding;
+  if (adding) { sel.data.salesman = ''; $('sel-salesman-new').value = ''; $('sel-salesman-new').focus(); }
+  else sel.data.salesman = v;
+});
+$('sel-salesman-new').addEventListener('input', (e) => (sel.data.salesman = e.target.value.replace(/\s+/g, ' ').trimStart()));
+$('sel-salesman-new').addEventListener('change', () => {
+  // a name that is already in the list (any spelling case) is picked from the list instead
+  const k = nameKey(sel.data.salesman), hit = [...$('sel-salesman').options].find((o) => o.value !== '+' && o.value && nameKey(o.value) === k);
+  if (hit) { sel.data.salesman = hit.value; $('sel-salesman').value = hit.value; $('sel-salesman-new-wrap').hidden = true; }
+  else if (k) { sel.data.salesman = sel.data.salesman.trim(); salesList = namesFrom([...(salesList || []).map((n) => n.name), sel.data.salesman]); }
+});
 
 // admin: quotes per Sales Executive (by the name typed on each quote) and per reference
 function summary(rows) {
   const by = {}, refs = {};
   for (const s of rows) {
     const k = (s.salesman || '').trim() || `${staff[s.created_by] || 'Unknown'} (name not filled)`;
-    const r = (by[k.toLowerCase()] ||= { name: k, sel: 0, quotes: 0, value: 0, won: 0, wonValue: 0, lost: 0, due: 0 });
+    const r = (by[(s.salesman || '').trim() ? salesKey(s) : k.toLowerCase()] ||= { name: k, key: salesKey(s), sel: 0, quotes: 0, value: 0, won: 0, wonValue: 0, lost: 0, due: 0 });
     if (kindOf(s) !== 'quotation') { r.sel++; continue; }
     const v = Number(s.total) || 0, st = statusOf(s);
     r.quotes++; r.value += v;
@@ -132,7 +217,7 @@ function summary(rows) {
     if (st === 'lost') r.lost++;
     if (isDue(s)) r.due++;
     if (s.refname) {
-      const f = (refs[s.refname.trim().toLowerCase()] ||= { name: s.refname.trim(), type: s.reftype || '', quotes: 0, value: 0, won: 0, wonValue: 0 });
+      const f = (refs[refKey(s)] ||= { name: s.refname.trim(), key: refKey(s), type: s.reftype || '', quotes: 0, value: 0, won: 0, wonValue: 0 });
       f.quotes++; f.value += v;
       if (st === 'won') { f.won++; f.wonValue += v; }
     }
@@ -140,7 +225,7 @@ function summary(rows) {
   const list = Object.values(by).sort((a, b) => b.value - a.value);
   const all = list.reduce((t, r) => { for (const k of ['sel', 'quotes', 'value', 'won', 'wonValue', 'lost', 'due']) t[k] += r[k]; return t; },
     { name: 'Total', sel: 0, quotes: 0, value: 0, won: 0, wonValue: 0, lost: 0, due: 0 });
-  const line = (r, cls = '') => `<tr class="${cls}"><td>${esc(r.name)}</td><td>${r.sel}</td><td>${r.quotes}</td><td>₹${money(r.value)}</td><td>${r.won}</td><td>₹${money(r.wonValue)}</td><td>${r.lost}</td><td>${r.due}</td></tr>`;
+  const line = (r, cls = '') => `<tr class="${cls}"${r.key ? ` data-fk="sales" data-fv="${esc(r.key)}"` : ''}><td>${esc(r.name)}</td><td>${r.sel}</td><td>${r.quotes}</td><td>₹${money(r.value)}</td><td>${r.won}</td><td>₹${money(r.wonValue)}</td><td>${r.lost}</td><td>${r.due}</td></tr>`;
   $('sel-by-person').innerHTML = '<tr><th>Sales Executive</th><th>Selections</th><th>Quotes</th><th>Quoted value</th><th>Won</th><th>Won value</th><th>Lost</th><th>Follow-ups due</th></tr>'
     + list.map((r) => line(r)).join('') + (list.length > 1 ? line(all, 'all') : '');
   let box = $('sel-by-ref');
@@ -151,7 +236,7 @@ function summary(rows) {
   const rl = Object.values(refs).sort((a, b) => b.value - a.value);
   $('sel-ref-title').hidden = box.hidden = !rl.length;
   box.innerHTML = '<tr><th>Reference</th><th>Type</th><th>Quotes</th><th>Quoted value</th><th>Won</th><th>Won value</th></tr>'
-    + rl.map((f) => `<tr><td>${esc(f.name)}</td><td>${esc(f.type)}</td><td>${f.quotes}</td><td>₹${money(f.value)}</td><td>${f.won}</td><td>₹${money(f.wonValue)}</td></tr>`).join('');
+    + rl.map((f) => `<tr data-fk="ref" data-fv="${esc(f.key)}"><td>${esc(f.name)}</td><td>${esc(f.type)}</td><td>${f.quotes}</td><td>₹${money(f.value)}</td><td>${f.won}</td><td>₹${money(f.wonValue)}</td></tr>`).join('');
 }
 
 // ---------- on the quotation ----------
@@ -160,7 +245,7 @@ function summary(rows) {
 function renderTracking() {
   const d = sel.data, quote = kindOf(sel) === 'quotation';
   d.ref ||= {};
-  $('sel-salesman').value = d.salesman || '';
+  renderSalesman();
   $('sel-ref-type').value = d.ref.type || '';
   $('sel-ref-name').value = d.ref.name || '';
   $('sel-ref-phone').value = d.ref.phone || '';
@@ -220,7 +305,6 @@ $('st-btns').addEventListener('click', (e) => {
 $('st-follow').addEventListener('change', (e) => (sel.data.follow = e.target.value));
 $('st-why').addEventListener('change', (e) => (sel.data.lostWhy = e.target.value));
 
-$('sel-salesman').addEventListener('input', (e) => (sel.data.salesman = e.target.value));
 [['sel-ref-type', 'type'], ['sel-ref-name', 'name'], ['sel-ref-phone', 'phone']].forEach(([id, k]) =>
   $(id).addEventListener('input', (e) => { sel.data.ref = { ...(sel.data.ref || {}), [k]: e.target.value }; }));
 $('sel-ref-type').addEventListener('change', (e) => { sel.data.ref = { ...(sel.data.ref || {}), type: e.target.value }; });
