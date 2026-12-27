@@ -13,7 +13,7 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="SalesDesk">
-  <link rel="stylesheet" href="style.css?v=72">
+  <link rel="stylesheet" href="style.css?v=73">
 </head>
 <body>
   <header class="bar">
@@ -86,9 +86,12 @@
       <div id="sel-admin" class="card pad" hidden>
         <div class="filters">
           <select id="sel-f-room" aria-label="Showroom"><option value="">All showrooms</option><option value="gs">Garg's Studio</option><option value="kp">KP Enterprises</option><option value="gsn">Garg &amp; Sons</option></select>
-          <select id="sel-f-person" aria-label="Employee"><option value="">Everyone</option></select>
+          <select id="sel-f-person" aria-label="Employee"><option value="">All logins</option></select>
           <select id="sel-f-month" aria-label="Month"><option value="">All time</option></select>
+          <select id="sel-f-sales" aria-label="Sales Executive"><option value="">All Sales Executives</option></select>
+          <select id="sel-f-ref" aria-label="Reference"><option value="">All references</option></select>
         </div>
+        <p class="muted tap-hint">Tap a name in the tables below to see only their quotes.</p>
                 <table id="sel-by-person" class="by-person"></table>
       </div>
       <div id="fu-box" class="card pad fu-box" hidden></div>
@@ -99,6 +102,7 @@
         <button type="button" data-stf="lost">Lost</button>
       </div>
       <input id="sel-search" class="sel-search" type="search" placeholder="Search client name, phone or quote no." autocomplete="off" enterkeyhint="search">
+      <p id="sel-count" class="muted sel-count"></p>
       <ul id="sel-list" class="plain sel-list"></ul>
     </section>
 
@@ -111,8 +115,8 @@
         <p id="sel-client-note" class="muted client-note" hidden></p>
         <label>Address (for quotation) <input id="sel-address" autocomplete="off"></label>
         <label>Phone (for quotation) <input id="sel-phone" type="tel" autocomplete="off"></label>
-        <label>Sales Executive <span class="must">must fill</span><input id="sel-salesman" list="salesman-names" placeholder="Who is handling this client?" autocomplete="off"></label>
-        <datalist id="salesman-names"></datalist>
+        <label>Sales Executive <span class="must">must fill</span><select id="sel-salesman"><option value="">Choose who is handling this client</option></select></label>
+        <label id="sel-salesman-new-wrap" hidden>New Sales Executive's name<input id="sel-salesman-new" placeholder="Type the name" autocomplete="off"></label>
         <div class="ref-box">
           <p class="ref-head"><b>Reference</b> <span class="muted">optional · who sent this client · never printed on any PDF</span></p>
           <div class="qty-row">
@@ -594,16 +598,16 @@
   </nav>
 
   <script src="vendor/supabase.js"></script>
-  <script src="config.js?v=72"></script>
-  <script src="app.js?v=72"></script>
-  <script src="search.js?v=72"></script>
+  <script src="config.js?v=73"></script>
+  <script src="app.js?v=73"></script>
+  <script src="search.js?v=73"></script>
   <script src="vendor/jspdf.umd.min.js" defer></script>
-  <script src="selection.js?v=72"></script>
-  <script src="photo.js?v=72"></script>
-  <script src="stock.js?v=72"></script>
-  <script src="scan.js?v=72"></script>
-  <script src="loading.js?v=72"></script>
-  <script src="dispatch-send.js?v=72"></script>
-  <script src="tracking.js?v=72"></script>
+  <script src="selection.js?v=73"></script>
+  <script src="photo.js?v=73"></script>
+  <script src="stock.js?v=73"></script>
+  <script src="scan.js?v=73"></script>
+  <script src="loading.js?v=73"></script>
+  <script src="dispatch-send.js?v=73"></script>
+  <script src="tracking.js?v=73"></script>
 </body>
 </html>

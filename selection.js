@@ -301,7 +301,7 @@ async function openSelections(kind = listKind) {
   allSelections = data;
   staff = people;
   sharedTo = shares;
-  if (isAdmin) fillPersonFilter();
+  if (isAdmin) { fillPersonFilter(); fillNameFilters(); }
   showSelectionList();
 }
 
@@ -339,20 +339,24 @@ async function staffNames() {
 function fillPersonFilter() {
   const keep = $('sel-f-person').value;
   const ids = [...new Set(allSelections.map((s) => s.created_by))].sort((a, b) => (staff[a] || '').localeCompare(staff[b] || ''));
-  $('sel-f-person').innerHTML = '<option value="">Everyone</option>' + ids.map((id) => `<option value="${esc(id)}">${esc(staff[id] || 'Unknown')}</option>`).join('');
+  $('sel-f-person').innerHTML = '<option value="">All logins</option>' + ids.map((id) => `<option value="${esc(id)}">${esc(staff[id] || 'Unknown')}</option>`).join('');
   $('sel-f-person').value = ids.includes(keep) ? keep : '';
 }
 
 function showSelectionList() {
   const room = isAdmin ? $('sel-f-room').value : '';
   const person = isAdmin ? $('sel-f-person').value : '';
-  const mine = allSelections.filter((s) => (!room || roomOf(s) === room) && (!person || s.created_by === person));
+  const sales = isAdmin ? $('sel-f-sales').value : '';
+  const ref = isAdmin ? $('sel-f-ref').value : '';
+  const mine = allSelections.filter((s) => (!room || roomOf(s) === room) && (!person || s.created_by === person)
+    && (!sales || salesKey(s) === sales) && (!ref || refKey(s) === ref));
   const words = $('sel-search').value.toLowerCase().split(/\s+/).filter(Boolean);
   const found = (s) => { const text = [s.client, s.quote_no, s.phone].join(' ').toLowerCase(); return words.every((w) => text.includes(w)); };
   const rows = mine.filter((s) => kindOf(s) === listKind && found(s) && statusMatch(s) && inMonth(s));
   if (isAdmin) summary(mine.filter(inMonth));
   listExtras(mine);
   const tag = (s) => `<span class="room-tag ${roomOf(s)}">${SHOWROOMS[roomOf(s)].code}</span>`;
+  showCount(rows.length, sales, ref);
   $('sel-list').innerHTML = rows.length ? rows.map((s) => `<li class="card sel-row"><button data-sel="${s.id}">
       <span><b>${esc(s.client)}</b>${listKind === 'quotation' ? statusChip(s) : ''}${isAdmin ? tag(s) : ''}${s.salesman ? `<span class="who">${esc(s.salesman)}</span>` : isAdmin ? `<span class="who">by ${esc(staff[s.created_by] || 'Unknown')}</span>` : ''}${sharedNote(s)}</span>
       <span class="muted">${s.quote_no ? 'Quote ' + esc(s.quote_no) + ' · ' : ''}${s.total && listKind === 'quotation' ? '₹' + money(s.total) + ' · ' : ''}${new Date(s.created_at || s.updated_at).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}<span class="edited">Last edited ${editedAt(s.updated_at)}</span></span>
@@ -374,7 +378,7 @@ function sharedNote(s) {
 // the admin's table of quotes per Sales Executive is in tracking.js (summary)
 
 $('sel-search').addEventListener('input', showSelectionList);
-['sel-f-room', 'sel-f-person', 'sel-f-month'].forEach((id) => $(id).addEventListener('change', showSelectionList));
+['sel-f-room', 'sel-f-person', 'sel-f-month', 'sel-f-sales', 'sel-f-ref'].forEach((id) => $(id).addEventListener('change', showSelectionList));
 
 $('nav-sel').addEventListener('click', () => openSelections('selection'));
 $('nav-quote').addEventListener('click', () => openSelections('quotation'));
@@ -1469,7 +1473,7 @@ function changed(force) {
   keepLocal(true);
   clearTimeout(autoTimer);
   if (!sel.client.trim()) return draftNote("Kept on this phone. Type the client's name to also save it online.");
-  if (!(sel.data.salesman || '').trim()) return draftNote("Kept on this phone. Type the Sales Executive's name to also save it online.");
+  if (!(sel.data.salesman || '').trim()) return draftNote("Kept on this phone. Choose the Sales Executive to also save it online.");
   draftNote('Saving…');
   autoTimer = setTimeout(async () => {
     const ok = await saveSelection(true, true);
@@ -1488,7 +1492,7 @@ function saveSelection(quiet, auto) {
 async function saveNow(quiet, auto) {
   if (!sel.client.trim()) { if (!auto) alert("Please type the client's name first."); return false; }
   if (!(sel.data.salesman || '').trim()) {
-    if (!auto) { alert("Please type the Sales Executive's name first. It is needed on every quotation and selection."); $('sel-salesman').focus(); }
+    if (!auto) { alert("Please choose the Sales Executive first. It is needed on every quotation and selection."); $('sel-salesman').focus(); }
     return false;
   }
   const row = { client: sel.client.trim(), quote_no: sel.quote_no || null, data: sel.data, total: grandTotal(), updated_at: new Date().toISOString() };
