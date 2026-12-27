@@ -165,43 +165,57 @@ $('sel-admin').addEventListener('click', (e) => {
   $('sel-count').scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 
-// the Sales Executive drop-down on a quotation or selection: every name typed on any quote
-// (from all phones), the admins, and "Add a new name"
+// the Sales Executive drop-down on a quotation or selection: only the names admins keep in
+// Admin > "Sales Executive names on quotes" (app_settings 'salesmen', Kirti 2026-12-27)
 let salesList = null;
 async function loadSalesNames() {
-  const [{ data }, people] = await Promise.all([
-    db.rpc('sales_names'),
-    db.from('allowed_emails').select('full_name, role').eq('role', 'admin'),
-  ]);
-  salesList = namesFrom([...(data || []).map((r) => r.name), ...(people.data || []).map((p) => p.full_name), ...allSelections.map((s) => s.salesman)]);
+  const { data } = await db.from('app_settings').select('value').eq('key', 'salesmen').maybeSingle();
+  salesList = Array.isArray(data?.value) ? data.value : [];
+  return salesList;
 }
 function fillSalesSelect() {
   const box = $('sel-salesman'), cur = (sel.data.salesman || '').trim();
-  const names = namesFrom([...(salesList || []).map((n) => n.name), ...allSelections.map((s) => s.salesman), cur]);
-  const curKey = nameKey(cur), typing = !$('sel-salesman-new-wrap').hidden && box.value === '+';
+  const names = [...(salesList || [])].sort((a, b) => a.localeCompare(b));
+  // an older quote keeps the name typed on it, even if that name is not in the list
+  const hit = names.find((n) => nameKey(n) === nameKey(cur));
+  if (cur && !hit) names.push(cur);
   box.innerHTML = '<option value="">Choose who is handling this client</option>'
-    + names.map((n) => `<option value="${esc(n.key === curKey ? cur : n.name)}">${esc(n.key === curKey ? cur : n.name)}</option>`).join('')
-    + '<option value="+">+ Add a new name</option>';
-  box.value = typing ? '+' : cur;
+    + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+  box.value = hit || cur;
+  $('sel-salesman-help').hidden = !(salesList && !isAdmin);
 }
 function renderSalesman() {
-  $('sel-salesman-new-wrap').hidden = true;
-  $('sel-salesman-new').value = '';
   fillSalesSelect();
-  if (salesList === null) loadSalesNames().then(() => { if (current === 'selection-view') fillSalesSelect(); });
+  loadSalesNames().then(() => { if (current === 'selection-view') fillSalesSelect(); });
 }
-$('sel-salesman').addEventListener('change', (e) => {
-  const v = e.target.value, adding = v === '+';
-  $('sel-salesman-new-wrap').hidden = !adding;
-  if (adding) { sel.data.salesman = ''; $('sel-salesman-new').value = ''; $('sel-salesman-new').focus(); }
-  else sel.data.salesman = v;
+$('sel-salesman').addEventListener('change', (e) => (sel.data.salesman = e.target.value));
+
+// Admin screen: add or remove names
+async function loadSalesAdmin() {
+  const list = await loadSalesNames();
+  $('sm-list').innerHTML = list.length ? [...list].sort((a, b) => a.localeCompare(b)).map((n) => `<li><span>${esc(n)}</span>
+    <button type="button" class="link danger" data-sm="${esc(n)}">Remove</button></li>`).join('') : '<li class="muted">No names yet.</li>';
+}
+async function saveSalesNames(list, msg) {
+  const { error } = await db.from('app_settings').upsert({ key: 'salesmen', value: list });
+  $('sm-msg').textContent = error ? 'Could not save. Check your internet.' : msg;
+  if (!error) salesList = list;
+  loadSalesAdmin();
+}
+$('sm-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = $('sm-name').value.trim().replace(/\s+/g, ' ');
+  if (!name) return;
+  const list = await loadSalesNames();
+  if (list.some((n) => nameKey(n) === nameKey(name))) { $('sm-msg').textContent = `${name} is already in the list.`; return; }
+  $('sm-name').value = '';
+  saveSalesNames([...list, name], `${name} added.`);
 });
-$('sel-salesman-new').addEventListener('input', (e) => (sel.data.salesman = e.target.value.replace(/\s+/g, ' ').trimStart()));
-$('sel-salesman-new').addEventListener('change', () => {
-  // a name that is already in the list (any spelling case) is picked from the list instead
-  const k = nameKey(sel.data.salesman), hit = [...$('sel-salesman').options].find((o) => o.value !== '+' && o.value && nameKey(o.value) === k);
-  if (hit) { sel.data.salesman = hit.value; $('sel-salesman').value = hit.value; $('sel-salesman-new-wrap').hidden = true; }
-  else if (k) { sel.data.salesman = sel.data.salesman.trim(); salesList = namesFrom([...(salesList || []).map((n) => n.name), sel.data.salesman]); }
+$('sm-list').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-sm]');
+  if (!b || !confirm(`Remove ${b.dataset.sm} from the list? Old quotes keep this name.`)) return;
+  const list = await loadSalesNames();
+  saveSalesNames(list.filter((n) => n !== b.dataset.sm), `${b.dataset.sm} removed.`);
 });
 
 // admin: quotes per Sales Executive (by the name typed on each quote) and per reference

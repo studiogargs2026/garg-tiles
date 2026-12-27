@@ -592,6 +592,7 @@ $('tile').addEventListener('click', async (e) => {
 $('admin').addEventListener('click', async () => {
   show('admin-view');
   loadStaff();
+  loadSalesAdmin();
   loadBizForm();
   const { data: locked } = await db.from('pin_attempts').select('user_id, failed').eq('locked', true);
   const ids = (locked || []).map((l) => l.user_id);
