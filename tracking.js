@@ -86,10 +86,11 @@ $('st-filter').addEventListener('click', (e) => {
 });
 $('fu-box').addEventListener('click', (e) => {
   const b = e.target.closest('[data-fu]');
-  if (b) openSaved(b.dataset.fu);
+  if (b) openQuote(b.dataset.fu);
 });
 
-async function openSaved(id) {
+// named openQuote, not openSaved: app.js has its own openSaved for products added by hand
+async function openQuote(id) {
   const { data, error } = await db.from('selections').select('*').eq('id', id).single();
   if (error) return alert('Could not open this quotation.');
   sel = { ...data, data: { ...blankSelection().data, ...data.data } };
