@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en-IN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#f05a28">
+<meta name="color-scheme" content="light only">
+<title>Kohler Bathroom Selection</title>
+<link rel="icon" href="../icons/icon-192.png">
+<style>
+:root{--bg:#fff8f0;--card:#fff;--ink:#1e293b;--muted:#64748b;--line:#f1e4d6;--accent:#f05a28;--accent2:#e8317a;--soft:#fff1e8;--ok:#0d9488}
+*{box-sizing:border-box}
+html{color-scheme:light}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding-bottom:110px}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:12px 14px;color:#fff;background:linear-gradient(100deg,var(--accent),var(--accent2));box-shadow:0 2px 12px rgba(232,49,122,.25)}
+header h1{flex:1;margin:0;font-size:1.08rem;font-weight:600}
+header button{background:rgba(255,255,255,.2);color:#fff;border:0;border-radius:10px;padding:8px 11px;font:inherit;font-size:.9rem}
+main{max-width:640px;margin:0 auto;padding:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:0 0 12px;box-shadow:0 2px 10px rgba(240,90,40,.08)}
+.card h2{margin:0 0 10px;font-size:1.05rem;color:var(--accent)}
+label{display:block;margin:0 0 10px;font-size:.85rem;color:var(--muted)}
+input[type=text],input[type=tel],input[type=date],input[type=number],textarea{display:block;width:100%;margin-top:4px;padding:11px 12px;font:inherit;color:var(--ink);background:#fff;border:1.5px solid var(--line);border-radius:12px}
+input:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(240,90,40,.15)}
+.row{display:flex;gap:8px}.row>*{flex:1;min-width:0}
+.q{margin:0 0 12px}
+.q .t{font-size:.85rem;color:var(--muted);margin-bottom:5px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1.5px solid var(--line);background:#fff;color:var(--ink);border-radius:999px;padding:7px 12px;font:inherit;font-size:.9rem;line-height:1.1}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.bath{padding:0;overflow:hidden}
+.bath .bh{display:flex;align-items:center;gap:8px;padding:13px 14px;background:var(--soft);border-bottom:1px solid var(--line)}
+.bath .bh b{flex:1;font-size:1.02rem}
+.bath .bh small{color:var(--muted);font-weight:400}
+.bath .bb{padding:14px}
+.bath.closed .bb{display:none}
+.bath.closed .bh{border-bottom:0}
+.grp{margin:16px -14px 10px;padding:6px 14px;background:#f7efe6;font-weight:600;font-size:.92rem}
+.item{border-bottom:1px dashed var(--line);padding:10px 0}
+.item:last-child{border-bottom:0}
+.item .nm{font-weight:600;margin-bottom:6px}
+.item .nm.has{color:var(--ok)}
+.item .ex{display:flex;gap:8px;margin-top:8px}
+.item .ex input{margin-top:0;padding:9px 10px;font-size:.92rem}
+.item .ex .model{flex:2.2}.item .ex .extra{flex:1.4}.item .ex .qty{flex:.8}
+.btn{display:inline-block;border:0;border-radius:12px;padding:11px 14px;font:inherit;font-weight:600;color:#fff;background:linear-gradient(100deg,var(--accent),var(--accent2))}
+.btn.light{background:#fff;color:var(--accent);border:1.5px solid var(--accent)}
+.btn.small{padding:7px 10px;font-size:.85rem;font-weight:500}
+.btn.grey{background:#fff;color:var(--muted);border:1.5px solid var(--line)}
+.wide{display:block;width:100%;margin:6px 0}
+.bar{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--line);box-shadow:0 -4px 16px rgba(30,41,59,.08)}
+.bar .btn{flex:1;padding:12px 6px;font-size:.92rem}
+.saved{font-size:.78rem;color:var(--muted);text-align:center;margin:4px 0 10px}
+.list .f{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.list .f div{flex:1;min-width:0}
+.list .f small{display:block;color:var(--muted)}
+.hide{display:none!important}
+.modal{position:fixed;inset:0;z-index:20;background:rgba(30,41,59,.45);display:flex;align-items:center;justify-content:center;padding:20px}
+.modal .box{background:#fff;border-radius:16px;padding:18px;max-width:380px;width:100%}
+.modal p{margin:0 0 14px}
+.modal .row .btn{flex:1}
+.toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);z-index:30;background:#1e293b;color:#fff;padding:10px 16px;border-radius:10px;font-size:.9rem}
+#print{display:none}
+@media print{
+  @page{size:A4;margin:10mm}
+  body{background:#fff;padding:0;font-size:10pt}
+  header,main,.bar,.toast,.modal{display:none!important}
+  #print{display:block}
+  #print h1{font-size:15pt;margin:0 0 4px;border-bottom:2px solid #111;padding-bottom:4px}
+  #print .meta{display:grid;grid-template-columns:1fr 1fr;gap:2px 16px;margin:6px 0 10px}
+  #print h2{font-size:12pt;margin:12px 0 4px;background:#eee;padding:4px 6px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #print .bm{margin:0 0 4px}
+  #print table{width:100%;border-collapse:collapse;page-break-inside:auto}
+  #print td,#print th{border:1px solid #777;padding:3px 5px;text-align:left;vertical-align:top}
+  #print th{background:#f2f2f2;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #print tr{page-break-inside:avoid}
+  #print .sig{display:flex;justify-content:space-between;margin-top:28px}
+}
+</style>
+</head>
+<body>
+<header>
+  <button id="homeBtn" type="button">Forms</button>
+  <h1 id="title">Kohler Bathroom Selection</h1>
+  <button id="newBtn" type="button">+ New</button>
+</header>
+
+<main id="listView" class="hide">
+  <div class="card">
+    <h2>Saved forms on this phone</h2>
+    <div id="formList" class="list"></div>
+    <button class="btn wide" id="newBtn2" type="button">+ Start a new form</button>
+  </div>
+</main>
+
+<main id="formView">
+  <div class="card">
+    <h2>Client details</h2>
+    <label>Client name<input type="text" data-c="client" autocomplete="off"></label>
+    <div class="row">
+      <label>Phone<input type="tel" data-c="phone"></label>
+      <label>Date<input type="date" data-c="date"></label>
+    </div>
+    <label>Site / address<input type="text" data-c="site"></label>
+    <div class="row">
+      <label>Architect / designer<input type="text" data-c="architect"></label>
+      <label>Phone<input type="tel" data-c="architectPhone"></label>
+    </div>
+    <div class="row">
+      <label>Plumber / contractor<input type="text" data-c="plumber"></label>
+      <label>Phone<input type="tel" data-c="plumberPhone"></label>
+    </div>
+    <label>Sales Executive<input type="text" data-c="exec"></label>
+    <div class="q"><div class="t">Showroom</div><div class="chips" data-cc="showroom" data-o="Garg's Studio|KP Enterprises"></div></div>
+    <div class="q"><div class="t">Budget</div><div class="chips" data-cc="budget" data-o="Basic|Medium|Premium"></div></div>
+    <div class="q"><div class="t">Same model in all bathrooms?</div><div class="chips" data-cc="same" data-o="Yes|No"></div></div>
+  </div>
+
+  <div id="baths"></div>
+  <button class="btn light wide" id="addBath" type="button">+ Add a bathroom</button>
+
+  <div class="card" style="margin-top:12px">
+    <h2>Notes</h2>
+    <textarea rows="3" data-c="notes"></textarea>
+  </div>
+  <div class="saved" id="savedNote">Saved on this phone</div>
+</main>
+
+<div class="bar" id="bar">
+  <button class="btn" id="waBtn" type="button">Send on WhatsApp</button>
+  <button class="btn light" id="pdfBtn" type="button">Print / PDF</button>
+</div>
+
+<div id="print"></div>
+
+<script>
+// One file, no login, nothing sent anywhere: forms are kept only on this phone (localStorage).
+const SINGLE = s => s.split('|');
+const BATH_TOP = [
+  {k:'which', t:'Which bathroom', o:'Master|Guest|Kids|Parents|Common|Powder room|Other'},
+  {k:'colour', t:'Fittings colour', o:'Chrome|Matt Black|Brushed Gold|French Gold|Rose Gold|Brushed Rose Gold|Other'},
+  {k:'sanit', t:'Commode & basin colour', o:'White|Black|Other'},
+  {k:'concealed', t:'Fittings', o:'Concealed (in wall)|Exposed'},
+];
+const GROUPS = [
+  ['Commode (WC)', [
+    {k:'wc', n:'Commode', o:'Wall hung|Floor mounted|One-piece|Smart toilet'},
+    {k:'seat', n:'Seat cover', o:'Soft close|Normal|Smart seat'},
+    {k:'cistern', n:'Concealed cistern (tank in wall)', o:'For wall hung|For floor mounted'},
+    {k:'plate', n:'Flush plate', o:'Chrome|White|Black|Other'},
+    {k:'health', n:'Health faucet', o:'Chrome|Black|Same colour as fittings'},
+  ]],
+  ['Wash basin', [
+    {k:'basin', n:'Wash basin', o:'Table top|Under counter|Wall hung|Pedestal|Semi-pedestal|With vanity'},
+    {k:'mixer', n:'Basin mixer / tap', o:'Tall|Regular|Wall mounted|Sensor|Pillar tap'},
+    {k:'waste', n:'Basin waste & trap', o:'Pop-up waste|Bottle trap|P-trap', multi:1},
+    {k:'angle', n:'Angle valves (stop cocks)', o:'', qtyOnly:1},
+  ]],
+  ['Shower area', [
+    {k:'shmixer', n:'Shower mixer', o:'Single lever|Thermostatic|Exposed'},
+    {k:'spout', n:'Spout', o:'With button|Without button'},
+    {k:'overhead', n:'Overhead shower', o:'Round|Square|Rain shower', extra:'Size'},
+    {k:'arm', n:'Shower arm', o:'From wall|From ceiling', extra:'Length'},
+    {k:'hand', n:'Hand shower', o:'With slide rail|With holder|With wall elbow'},
+    {k:'jets', n:'Body jets', o:'', qtyOnly:1},
+    {k:'drain', n:'Floor drain', o:'Square|Long channel'},
+  ]],
+  ['Steam area', [
+    {k:'steam', n:'Steam', o:'Yes|No', power:1},
+  ]],
+  ['Bath tub', [
+    {k:'tub', n:'Bath tub', o:'Free standing|Built-in|Whirlpool'},
+    {k:'filler', n:'Bath tub spout / filler', o:'Floor standing|On wall|On tub'},
+  ]],
+  ['Other items', [
+    {k:'bib', n:'Bib cock (bucket tap)', o:'Long body|Short body|2-way (washing machine)', multi:1},
+    {k:'mirror', n:'Mirror', o:'Plain|LED|Mirror cabinet'},
+    {k:'acc', n:'Accessories', o:'Towel rail|Towel ring|Robe hook|Paper holder|Soap dish|Tumbler holder|Shelf|Grab bar', multi:1, noModel:1},
+  ]],
+];
+const POWERS = '3 kW|5 kW|7 kW|9 kW|Other';
+const KEY = 'kohlerForms.v1';
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today = () => new Date().toISOString().slice(0, 10);
+
+let all = load();
+let cur = null;          // the form being filled
+let openBath = 0;        // which bathroom card is open
+
+function load(){ try { return JSON.parse(localStorage.getItem(KEY)) || {forms:[], last:null}; } catch(e){ return {forms:[], last:null}; } }
+let saveTimer;
+function save(){
+  if (!cur) return;
+  cur.updated = Date.now();
+  const i = all.forms.findIndex(f => f.id === cur.id);
+  if (i < 0) all.forms.unshift(cur); else all.forms[i] = cur;
+  all.last = cur.id;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try { localStorage.setItem(KEY, JSON.stringify(all)); $('#savedNote').textContent = 'Saved on this phone'; }
+    catch(e){ $('#savedNote').textContent = 'Could not save on this phone'; }
+  }, 250);
+}
+function newBath(n){ return {name:'', no:String(n), size:'', top:{}, items:{}}; }
+function newForm(){ return {id:'f' + Date.now(), created:Date.now(), c:{date:today()}, cc:{}, baths:[newBath(1)]}; }
+
+function toast(msg){ const d = document.createElement('div'); d.className = 'toast'; d.textContent = msg; document.body.appendChild(d); setTimeout(() => d.remove(), 2200); }
+function ask(msg, yes, cb){
+  const m = document.createElement('div'); m.className = 'modal';
+  m.innerHTML = `<div class="box"><p>${esc(msg)}</p><div class="row"><button class="btn grey" type="button">Cancel</button><button class="btn" type="button">${esc(yes)}</button></div></div>`;
+  const [no, ok] = m.querySelectorAll('button');
+  no.onclick = () => m.remove(); ok.onclick = () => { m.remove(); cb(); };
+  document.body.appendChild(m);
+}
+
+function chipsHTML(opts, sel, multi){
+  const on = multi ? (sel || []) : [sel];
+  return SINGLE(opts).map(o => `<button type="button" class="chip${on.includes(o) ? ' on' : ''}" data-v="${esc(o)}">${esc(o)}</button>`).join('');
+}
+function toggle(val, cur, multi){
+  if (!multi) return cur === val ? '' : val;
+  const a = (cur || []).slice(); const i = a.indexOf(val);
+  if (i < 0) a.push(val); else a.splice(i, 1);
+  return a;
+}
+function itemFilled(v){ return v && ((Array.isArray(v.sel) ? v.sel.length : v.sel) || v.model || v.qty || v.extra || v.power); }
+function bathSummary(b){
+  const n = Object.values(b.items).filter(itemFilled).length;
+  return n ? `${n} item${n > 1 ? 's' : ''} filled` : 'nothing filled yet';
+}
+
+function renderForm(){
+  $('#listView').classList.add('hide'); $('#formView').classList.remove('hide'); $('#bar').classList.remove('hide');
+  document.querySelectorAll('[data-c]').forEach(el => { el.value = cur.c[el.dataset.c] || ''; });
+  document.querySelectorAll('[data-cc]').forEach(el => { el.innerHTML = chipsHTML(el.dataset.o, cur.cc[el.dataset.cc]); });
+  renderBaths();
+}
+function renderBaths(){
+  $('#baths').innerHTML = cur.baths.map((b, i) => {
+    const title = b.name || (b.top.which && b.top.which !== 'Other' ? b.top.which : '');
+    let h = `<div class="card bath${i === openBath ? '' : ' closed'}" data-b="${i}">
+      <div class="bh" data-act="open"><b>Bathroom ${esc(b.no || i + 1)}${title ? ' – ' + esc(title) : ''}<br><small>${bathSummary(b)}</small></b>
+      <span>${i === openBath ? '▲' : '▼'}</span></div><div class="bb">`;
+    if (i === openBath) {
+      h += `<div class="row"><label>Bathroom no.<input type="text" data-bf="no" value="${esc(b.no)}"></label>
+        <label style="flex:2.2">Bathroom name<input type="text" data-bf="name" value="${esc(b.name)}" placeholder="e.g. First floor master"></label></div>
+        <label>Size (ft)<input type="text" data-bf="size" value="${esc(b.size)}" placeholder="e.g. 8 x 6"></label>`;
+      for (const q of BATH_TOP) h += `<div class="q"><div class="t">${esc(q.t)}</div><div class="chips" data-top="${q.k}">${chipsHTML(q.o, b.top[q.k])}</div></div>`;
+      for (const [g, items] of GROUPS) {
+        h += `<div class="grp">${esc(g)}</div>`;
+        for (const it of items) {
+          const v = b.items[it.k] || {};
+          h += `<div class="item" data-it="${it.k}"><div class="nm${itemFilled(v) ? ' has' : ''}">${esc(it.n)}</div>`;
+          if (it.o) h += `<div class="chips" data-sel>${chipsHTML(it.o, v.sel, it.multi)}</div>`;
+          if (it.power) h += `<div class="t" style="font-size:.85rem;color:var(--muted);margin:8px 0 5px">Generator power</div><div class="chips" data-power>${chipsHTML(POWERS, v.power)}</div>`;
+          h += `<div class="ex">`;
+          if (!it.qtyOnly && !it.noModel) h += `<input class="model" type="text" data-f="model" placeholder="Model no." value="${esc(v.model)}" autocapitalize="characters">`;
+          if (it.extra) h += `<input class="extra" type="text" data-f="extra" placeholder="${esc(it.extra)}" value="${esc(v.extra)}">`;
+          if (it.power && (v.power === 'Other')) h += `<input class="extra" type="text" data-f="extra" placeholder="Power" value="${esc(v.extra)}">`;
+          h += `<input class="qty" type="number" inputmode="numeric" min="0" data-f="qty" placeholder="${it.qtyOnly ? 'How many' : 'Qty'}" value="${esc(v.qty)}">`;
+          h += `</div></div>`;
+        }
+      }
+      h += `<div class="row" style="margin-top:14px"><button class="btn small light" type="button" data-act="copy">Copy this bathroom</button>
+        <button class="btn small grey" type="button" data-act="del">Remove</button></div>`;
+    }
+    return h + `</div></div>`;
+  }).join('');
+}
+
+// ---- events ----
+document.addEventListener('input', e => {
+  const el = e.target; if (!cur) return;
+  if (el.dataset.c) { cur.c[el.dataset.c] = el.value; save(); return; }
+  const card = el.closest('[data-b]'); if (!card) return;
+  const b = cur.baths[+card.dataset.b];
+  if (el.dataset.bf) { b[el.dataset.bf] = el.value; save(); return; }
+  const itEl = el.closest('[data-it]');
+  if (itEl && el.dataset.f) {
+    const k = itEl.dataset.it; b.items[k] = b.items[k] || {}; b.items[k][el.dataset.f] = el.value;
+    itEl.querySelector('.nm').classList.toggle('has', !!itemFilled(b.items[k])); save();
+  }
+});
+document.addEventListener('click', e => {
+  const chip = e.target.closest('.chip');
+  if (chip && cur) {
+    const box = chip.parentElement, v = chip.dataset.v;
+    if (box.dataset.cc) { cur.cc[box.dataset.cc] = toggle(v, cur.cc[box.dataset.cc]); box.innerHTML = chipsHTML(box.dataset.o, cur.cc[box.dataset.cc]); save(); return; }
+    const card = box.closest('[data-b]'); const b = cur.baths[+card.dataset.b];
+    if (box.dataset.top) {
+      const q = BATH_TOP.find(x => x.k === box.dataset.top); b.top[q.k] = toggle(v, b.top[q.k]);
+      box.innerHTML = chipsHTML(q.o, b.top[q.k]); save(); return;
+    }
+    const itEl = box.closest('[data-it]'); const it = GROUPS.flatMap(g => g[1]).find(x => x.k === itEl.dataset.it);
+    const val = b.items[it.k] = b.items[it.k] || {};
+    if ('power' in box.dataset) { val.power = toggle(v, val.power); save(); renderKeep(); return; }
+    val.sel = toggle(v, val.sel, it.multi);
+    box.innerHTML = chipsHTML(it.o, val.sel, it.multi);
+    itEl.querySelector('.nm').classList.toggle('has', !!itemFilled(val)); save(); return;
+  }
+  const act = e.target.closest('[data-act]'); if (!act || !cur) return;
+  const card = act.closest('[data-b]'); const i = +card.dataset.b;
+  if (act.dataset.act === 'open') { openBath = openBath === i ? -1 : i; renderBaths(); document.querySelector(`[data-b="${i}"]`).scrollIntoView({block:'start'}); }
+  if (act.dataset.act === 'copy') {
+    const c = JSON.parse(JSON.stringify(cur.baths[i])); c.no = String(cur.baths.length + 1); c.name = ''; c.size = ''; delete c.top.which;
+    cur.baths.push(c); openBath = cur.baths.length - 1; save(); renderBaths();
+    document.querySelector(`[data-b="${openBath}"]`).scrollIntoView({block:'start', behavior:'smooth'}); toast('Copied. Change only what is different.');
+  }
+  if (act.dataset.act === 'del') ask('Remove this bathroom from the form?', 'Remove', () => {
+    cur.baths.splice(i, 1); if (!cur.baths.length) cur.baths.push(newBath(1)); openBath = -1; save(); renderBaths();
+  });
+});
+function renderKeep(){ const y = scrollY; renderBaths(); scrollTo(0, y); }
+
+$('#addBath').onclick = () => { cur.baths.push(newBath(cur.baths.length + 1)); openBath = cur.baths.length - 1; save(); renderBaths();
+  document.querySelector(`[data-b="${openBath}"]`).scrollIntoView({block:'start', behavior:'smooth'}); };
+
+function startNew(){ cur = newForm(); openBath = 0; save(); renderForm(); scrollTo(0, 0); }
+$('#newBtn').onclick = () => ask('Start a new form? This one stays saved under Forms.', 'Start new', startNew);
+$('#newBtn2').onclick = startNew;
+$('#homeBtn').onclick = showList;
+
+function showList(){
+  $('#formView').classList.add('hide'); $('#bar').classList.add('hide'); $('#listView').classList.remove('hide');
+  const fs = all.forms.slice().sort((a, b) => b.updated - a.updated);
+  $('#formList').innerHTML = fs.length ? fs.map(f => `<div class="f" data-id="${f.id}"><div><b>${esc(f.c.client || 'No client name')}</b>
+    <small>${esc(f.c.date || '')} · ${f.baths.length} bathroom${f.baths.length > 1 ? 's' : ''}${f.c.exec ? ' · ' + esc(f.c.exec) : ''}</small></div>
+    <button class="btn small" data-open type="button">Open</button><button class="btn small grey" data-del type="button">Delete</button></div>`).join('')
+    : '<p style="color:var(--muted)">No forms yet.</p>';
+}
+$('#formList').onclick = e => {
+  const row = e.target.closest('[data-id]'); if (!row) return; const f = all.forms.find(x => x.id === row.dataset.id);
+  if (e.target.closest('[data-open]')) { cur = f; openBath = 0; all.last = f.id; renderForm(); scrollTo(0, 0); }
+  if (e.target.closest('[data-del]')) ask(`Delete the form for ${f.c.client || 'no client name'}?`, 'Delete', () => {
+    all.forms = all.forms.filter(x => x !== f); if (cur === f) cur = null; localStorage.setItem(KEY, JSON.stringify(all)); showList();
+  });
+};
+
+// ---- sharing ----
+function itemText(it, v){
+  const parts = [];
+  const sel = Array.isArray(v.sel) ? v.sel.join(', ') : v.sel;
+  if (sel) parts.push(sel);
+  if (v.power) parts.push('Generator ' + (v.power === 'Other' ? (v.extra || 'other') : v.power));
+  if (v.extra && !it.power) parts.push((it.extra || '') + ' ' + v.extra);
+  if (v.model) parts.push('Model ' + v.model.trim());
+  if (v.qty) parts.push('Qty ' + v.qty);
+  return parts.join(' | ');
+}
+function bathTitle(b, i){ const t = b.name || (b.top.which && b.top.which !== 'Other' ? b.top.which : ''); return `Bathroom ${b.no || i + 1}${t ? ' – ' + t : ''}`; }
+function waText(){
+  const c = cur.c, cc = cur.cc, L = [];
+  L.push('*Kohler Bathroom Selection*');
+  if (c.client) L.push('Client: ' + c.client + (c.phone ? ' (' + c.phone + ')' : ''));
+  if (c.site) L.push('Site: ' + c.site);
+  if (c.date) L.push('Date: ' + c.date.split('-').reverse().join('-'));
+  if (c.architect) L.push('Architect: ' + c.architect + (c.architectPhone ? ' (' + c.architectPhone + ')' : ''));
+  if (c.plumber) L.push('Plumber: ' + c.plumber + (c.plumberPhone ? ' (' + c.plumberPhone + ')' : ''));
+  if (c.exec) L.push('Sales Executive: ' + c.exec);
+  if (cc.showroom) L.push('Showroom: ' + cc.showroom);
+  if (cc.budget) L.push('Budget: ' + cc.budget);
+  if (cc.same) L.push('Same model in all bathrooms: ' + cc.same);
+  cur.baths.forEach((b, i) => {
+    L.push(''); L.push('*' + bathTitle(b, i) + '*' + (b.size ? ' (' + b.size + ' ft)' : ''));
+    const top = [b.top.colour && 'Fittings: ' + b.top.colour, b.top.sanit && 'Commode & basin: ' + b.top.sanit, b.top.concealed].filter(Boolean);
+    if (top.length) L.push(top.join(' | '));
+    for (const [, items] of GROUPS) for (const it of items) {
+      const v = b.items[it.k]; if (!itemFilled(v)) continue;
+      L.push('• ' + it.n + ': ' + itemText(it, v));
+    }
+  });
+  if (c.notes) { L.push(''); L.push('Notes: ' + c.notes); }
+  return L.join('\n');
+}
+$('#waBtn').onclick = async () => {
+  const text = waText();
+  if (navigator.share) { try { await navigator.share({text}); return; } catch(e){ if (e.name === 'AbortError') return; } }
+  location.href = 'https://wa.me/?text=' + encodeURIComponent(text);
+};
+$('#pdfBtn').onclick = () => {
+  const c = cur.c, cc = cur.cc;
+  const m = (k, v) => v ? `<div><b>${esc(k)}:</b> ${esc(v)}</div>` : '';
+  let h = `<h1>Kohler Bathroom Selection</h1><div class="meta">${m('Client', c.client)}${m('Date', c.date && c.date.split('-').reverse().join('-'))}${m('Phone', c.phone)}${m('Site', c.site)}
+    ${m('Architect', [c.architect, c.architectPhone].filter(Boolean).join(', '))}${m('Plumber', [c.plumber, c.plumberPhone].filter(Boolean).join(', '))}
+    ${m('Sales Executive', c.exec)}${m('Showroom', cc.showroom)}${m('Budget', cc.budget)}${m('Same model in all bathrooms', cc.same)}</div>`;
+  cur.baths.forEach((b, i) => {
+    h += `<h2>${esc(bathTitle(b, i))}${b.size ? ' (' + esc(b.size) + ' ft)' : ''}</h2>`;
+    const top = [b.top.colour && 'Fittings colour: ' + b.top.colour, b.top.sanit && 'Commode & basin: ' + b.top.sanit, b.top.concealed && 'Fittings: ' + b.top.concealed].filter(Boolean);
+    if (top.length) h += `<div class="bm">${esc(top.join('   |   '))}</div>`;
+    let rows = '';
+    for (const [, items] of GROUPS) for (const it of items) {
+      const v = b.items[it.k]; if (!itemFilled(v)) continue;
+      const sel = [Array.isArray(v.sel) ? v.sel.join(', ') : v.sel, v.power && 'Generator ' + (v.power === 'Other' ? (v.extra || 'other') : v.power), v.extra && !it.power && (it.extra + ': ' + v.extra)].filter(Boolean).join(', ');
+      rows += `<tr><td>${esc(it.n)}</td><td>${esc(sel)}</td><td>${esc(v.model || '')}</td><td>${esc(v.qty || '')}</td></tr>`;
+    }
+    h += rows ? `<table><tr><th style="width:28%">Item</th><th>Choice</th><th style="width:22%">Model no.</th><th style="width:8%">Qty</th></tr>${rows}</table>` : '<div class="bm">Nothing filled.</div>';
+  });
+  if (c.notes) h += `<h2>Notes</h2><div>${esc(c.notes).replace(/\n/g, '<br>')}</div>`;
+  h += `<div class="sig"><span>Client signature: ____________________</span><span>Sales Executive: ____________________</span></div>`;
+  $('#print').innerHTML = h;
+  window.print();
+};
+
+// open the last form, or a fresh one
+cur = all.forms.find(f => f.id === all.last) || null;
+if (cur) renderForm(); else startNew();
+</script>
+</body>
+</html>
