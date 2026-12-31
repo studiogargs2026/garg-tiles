@@ -195,7 +195,8 @@ $('sel-salesman').addEventListener('change', (e) => (sel.data.salesman = e.targe
 async function loadSalesAdmin() {
   const list = await loadSalesNames();
   $('sm-list').innerHTML = list.length ? [...list].sort((a, b) => a.localeCompare(b)).map((n) => `<li><span>${esc(n)}</span>
-    <button type="button" class="link danger" data-sm="${esc(n)}">Remove</button></li>`).join('') : '<li class="muted">No names yet.</li>';
+    <span><button type="button" class="link" data-sm-edit="${esc(n)}">Edit</button>
+    <button type="button" class="link danger" data-sm="${esc(n)}">Delete</button></span></li>`).join('') : '<li class="muted">No names yet.</li>';
 }
 async function saveSalesNames(list, msg) {
   const { error } = await db.from('app_settings').upsert({ key: 'salesmen', value: list });
@@ -213,11 +214,32 @@ $('sm-form').addEventListener('submit', async (e) => {
   saveSalesNames([...list, name], `${name} added.`);
 });
 $('sm-list').addEventListener('click', async (e) => {
+  const ed = e.target.closest('[data-sm-edit]');
+  if (ed) return renameSalesName(ed.dataset.smEdit);
   const b = e.target.closest('[data-sm]');
-  if (!b || !confirm(`Remove ${b.dataset.sm} from the list? Old quotes keep this name.`)) return;
+  if (!b || !confirm(`Delete ${b.dataset.sm} from the list? Old quotes keep this name.`)) return;
   const list = await loadSalesNames();
-  saveSalesNames(list.filter((n) => n !== b.dataset.sm), `${b.dataset.sm} removed.`);
+  saveSalesNames(list.filter((n) => n !== b.dataset.sm), `${b.dataset.sm} deleted.`);
 });
+
+// a corrected name is changed in the list and on every quotation and selection that has the old name
+async function renameSalesName(old) {
+  const name = (prompt(`Change the name "${old}" to:`, old) || '').trim().replace(/\s+/g, ' ');
+  if (!name || name === old) return;
+  const list = await loadSalesNames();
+  if (list.some((n) => n !== old && nameKey(n) === nameKey(name))) return alert(`${name} is already in the list.`);
+  $('sm-msg').textContent = 'Saving…';
+  const { data, error } = await db.from('selections').select('id, data').ilike('data->>salesman', old);
+  let moved = 0;
+  for (const r of error ? [] : data || []) {
+    if (!r.data || nameKey(r.data.salesman) !== nameKey(old)) continue;
+    const { error: e2 } = await db.from('selections').update({ data: { ...r.data, salesman: name } }).eq('id', r.id);
+    if (!e2) moved++;
+  }
+  for (const s of allSelections) if (nameKey(s.salesman) === nameKey(old)) s.salesman = name;
+  await saveSalesNames(list.map((n) => (n === old ? name : n)),
+    `${old} changed to ${name}${moved ? ` on the list and on ${moved} quote${moved > 1 ? 's' : ''}` : ''}.`);
+}
 
 // admin: quotes per Sales Executive (by the name typed on each quote) and per reference
 function summary(rows) {

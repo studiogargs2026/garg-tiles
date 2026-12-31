@@ -480,3 +480,4 @@ body.ld-mode .ghost.ld-del { border-color: var(--error); color: var(--error); }
 .tap-hint { margin: 4px 0 0; font-size: .8rem; }
 .sel-count { margin: 10px 2px 4px; font-weight: 600; }
 .sm-list li { display: flex; justify-content: space-between; align-items: center; padding: 8px 2px; border-bottom: 1px solid var(--line); }
+.sm-list li > span:last-child { display: flex; gap: 14px; }
