@@ -293,8 +293,9 @@ begin
       from selections where showroom = p_showroom and quote_no like '%/' || tag;
   end if;
   top := greatest(top, coalesce((biz ->> 'quote_start')::int, 1) - 1);
-  return case when year_first then tag || '/' || lpad((top + 1)::text, 2, '0')
-              else lpad((top + 1)::text, 2, '0') || '/' || tag end;
+  -- lpad(x, 2) would cut 3-digit numbers (101 -> '10'); pad only up to 2 digits
+  return case when year_first then tag || '/' || lpad((top + 1)::text, greatest(2, length((top + 1)::text)), '0')
+              else lpad((top + 1)::text, greatest(2, length((top + 1)::text)), '0') || '/' || tag end;
 end;
 $$;
 revoke execute on function public.next_quote_no(text) from public, anon;
